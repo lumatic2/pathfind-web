@@ -1369,7 +1369,8 @@ export default function App() {
         />
       }
       footer={
-        quotaNotice ? (
+        <>
+        {quotaNotice ? (
           <span>
             {quota.total}회를 모두 쓰셨습니다. 만든 패스는 계속 보실 수 있고, 마인드맵과 PATH.md 도 그대로 내려받을 수 있어요.
           </span>
@@ -1388,7 +1389,9 @@ export default function App() {
           // 2파 보강 (6차 하이브리드 ⓐ) — 답은 이미 다 차 있다. 그래서 「조사 중」이 아니라 「더 찾는 중」이라고 말한다.
           // 이 줄이 없으면 완료 뒤에 흐르는 Hermes 활동 줄이 까닭 없이 움직이는 것으로 보인다.
           <span>자료가 얇은 단계를 더 찾아보는 중입니다 — 지금 결과는 그대로 쓰셔도 됩니다.</span>
-        ) : null
+        ) : null}
+        <a href="https://askewly.com/" className="ml-4 hover:text-foreground hover:underline">← Askewly</a>
+        </>
       }
     />
     </>

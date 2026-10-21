@@ -110,6 +110,7 @@ export function Footer() {
           {/* 출처 고지는 문장이지 링크가 아니다 — 갈 곳이 없는데 링크로 두면 헛클릭이 난다 */}
           <span className="ft__terms">
             {content.footer.terms.map((t) => <span key={t.label}>{t.label}</span>)}
+            <a href="https://askewly.com/">← Askewly</a>
           </span>
         </div>
       </div>
