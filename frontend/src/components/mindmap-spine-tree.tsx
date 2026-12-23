@@ -578,6 +578,16 @@ export function MindmapSpineTree({
       fittedOnce.current = true
       const { width: vw, height: vh } = vp.getBoundingClientRect()
       const z = clamp(Math.min((vw - 2 * FIT_PADDING) / whole.w, (vh - 2 * FIT_PADDING) / whole.h), ZOOM_MIN, READABLE_ZOOM)
+      // 휴대폰 폭에서는 전체를 맞추면 글자가 6px 까지 작아진다 — 단계 줄(뿌리의 자식)만 폭에 맞춰 읽히게 시작한다.
+      const stages = window.matchMedia("(max-width: 767px)").matches ? lay.nodes.filter((n) => n.parentId === fanRoot.id) : []
+      if (stages.length) {
+        const x = Math.min(...stages.map((n) => n.x))
+        const y = Math.min(...stages.map((n) => n.y))
+        const w = Math.max(...stages.map((n) => n.x + n.w)) + AFF_SPAN - x
+        const h = Math.max(...stages.map((n) => n.y)) + NODE_H - y
+        centerOn({ x, y, w, h }, clamp((vw - FIT_PADDING) / w, z, READABLE_ZOOM), false)
+        return
+      }
       centerOn(whole, z, false)
       return
     }

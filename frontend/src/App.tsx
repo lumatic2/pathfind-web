@@ -8,7 +8,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { Download, FileText, Library, Plus } from "lucide-react"
-import { NotebookWorkspaceShell, NotebookTopbar, MindmapPanel } from "@/components/notebook-workspace-shell"
+import { NotebookWorkspaceShell, NotebookTopbar, MindmapPanel, useNarrowShell, type ShellColumn } from "@/components/notebook-workspace-shell"
 
 /**
  * 세 칸 비율(좌 조사 결과 · 중 대화 · 우 마인드맵). 자산 기본값 `MINDMAP_SHELL_RATIOS`(22·43·35)는 1280 폭에서 왼쪽이 268px 이라
@@ -356,7 +356,7 @@ const APPROVE_NOTE = "횟수 1회 소진"
  * 완주 직후·노드 설명 뒤·서버가 후속을 비워 보낸 뒤 전부 이 셋이 선다. 값은 `server/chat.mjs` `DEFAULT_FOLLOWUPS` 와 같아야 한다(문구 정본 §2-10).
  */
 const DEFAULT_FOLLOWUPS = ["이 패스에서 먼저 할 일은?", "직접 만들 것만 순서대로 정리해 줘", "PATH.md 내려받기"]
-/** 이 칩은 보내지 않고 내려받기를 실행한다 — 승인 칩과 같은 클라이언트 처리(메시지 추가 0). */
+/** 이 칩은 보내지 않고 PATH.md 창을 연다 — 승인 칩과 같은 클라이언트 처리(메시지 추가 0). */
 const DOWNLOAD_LABEL = DEFAULT_FOLLOWUPS[2]
 /** 보관 실패 한 줄(문구 정본 §2-14) — 저장 공간이 찼을 때. 새 로드맵·열기는 그대로 진행된다. */
 const SAVE_FAILED = "이 패스를 보관하지 못했습니다 — 브라우저 저장 공간이 찼습니다."
@@ -433,6 +433,9 @@ export default function App() {
 
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
+  // 좁은 화면에서는 한 칸씩 본다 — 칸을 접는 일이 없고, 답이 쌓이는 대화가 처음 보이는 칸이다
+  const narrow = useNarrowShell()
+  const [narrowTab, setNarrowTab] = useState<ShellColumn>("center")
   const [draft, setDraft] = useState("")
   const [detailId, setDetailId] = useState<string | null>(null)
   /* 데모 빌드(M18) — 첫 화면 카드는 녹화된 시나리오 목록에서 온다. 실 빌드에서는 비어 있고 쓰이지 않는다. */
@@ -511,6 +514,7 @@ export default function App() {
     if (ancestors.length) setSourceExpanded([...sourceExpanded, ...ancestors])
     setDetailId(id)
     setLeftCollapsed(false)
+    setNarrowTab("left")
   }
 
   // 자료 카드는 **처음 열 때** 채운다(4차 보강 step-12, 되읽기 ③). 채워지면 세션에 굳어 다시 열어도 호출 0.
@@ -873,7 +877,7 @@ export default function App() {
     // 두 번째 입구 — ready 의 칩은 인터뷰 답이 아니라 로드맵 질문이다(4차 step-6, 검증자 지적 ③). 「내려받기」 칩은 보내지 않는다.
     if (session.phase === "ready") {
       if (s === DOWNLOAD_LABEL) {
-        void handleRoadmapDownload()
+        void openPathPreview() // 머리글의 PATH.md 와 같은 창 — 내용을 보고 나서 받는다
         return
       }
       void flow.askRoadmap(s)
@@ -903,6 +907,7 @@ export default function App() {
     }
     // 라벨은 화면용으로 잘려 있다 — 설명에는 `data.full` 전문을 넘긴다
     const full = (n.data as { full?: string } | undefined)?.full
+    setNarrowTab("center") // 설명은 대화에 쌓인다
     void flow.explainNode({ id: n.id, label: full ?? n.label }, stageNoFromNodeId(n.id))
   }
 
@@ -995,6 +1000,7 @@ export default function App() {
     dispatch({ type: "restore", session: toCurrentSession(saved) })
     setDraft("")
     setDetailId(null)
+    setNarrowTab("center")
     setRoadmapsOpen(false)
   }
 
@@ -1023,6 +1029,7 @@ export default function App() {
     reset()
     setDraft("")
     setDetailId(null)
+    setNarrowTab("center")
   }
 
   // 좌 패널 자식 행 — 자료 문서(노트)·할 일·역할 나눔 노트(step-16)와 소주제 폴더(문서 없음)를 재귀로(4차 보강 step-14).
@@ -1044,12 +1051,12 @@ export default function App() {
   // 상단 바는 레지스트리 자산이다(M121 로 export 됐다). 액션은 우리가 주입한다 —
   // 기능 없는 버튼은 넣지 않는다. 로그인은 이번 범위 밖이라 onSignIn 을 주지 않아 자리 자체가 안 선다.
   const topbar = (
-    <div className="flex w-full items-center gap-3 pl-4">
+    <div className="flex w-full items-center gap-3 pl-4 max-md:gap-2">
       {/* 랜딩에서 넘어온 사람이 같은 자리에서 같은 로고를 만난다 — 크롬은 이 요소를 이어서 움직인다
           (`[data-app-logo]` ↔ 랜딩 `.nav__logo`, 이름 `pathfinder-logo`). 누르면 랜딩으로 돌아간다. */}
       <a href="/" aria-label="Pathfinder 홈" data-app-logo className="flex shrink-0 items-center gap-2">
         <img src="/pathfinder-mark.png" alt="" aria-hidden className="h-7 w-auto" />
-        <img src="/pathfinder-wordmark.png" alt="Pathfinder" className="h-4 w-auto" />
+        <img src="/pathfinder-wordmark.png" alt="Pathfinder" className="h-4 w-auto max-md:hidden" />
       </a>
     <NotebookTopbar
       className="min-w-0 flex-1 pl-0"
@@ -1081,7 +1088,7 @@ export default function App() {
             title={quota.unlimited
               ? "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 횟수 제한은 없습니다."
               : "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 이 브라우저에서 2번까지 해 보실 수 있어요."}
-            className="rounded-full border border-border px-3 py-1 text-sm text-muted-foreground"
+            className={`rounded-full border border-border px-3 py-1 text-sm text-muted-foreground${quota.unlimited ? " max-md:hidden" : ""}`}
           >
             {quota.unlimited ? "횟수 제한 없음" : `남은 횟수 ${quota.remaining}회`}
           </span>
@@ -1248,8 +1255,11 @@ export default function App() {
     <NotebookWorkspaceShell
       topbar={topbar}
       ratios={SHELL_RATIOS}
-      leftCollapsed={leftCollapsed}
-      rightCollapsed={rightCollapsed}
+      leftCollapsed={leftCollapsed && !narrow}
+      rightCollapsed={rightCollapsed && !narrow}
+      narrowTab={narrowTab}
+      onNarrowTabChange={setNarrowTab}
+      narrowLabels={["조사 결과", "대화", "마인드맵"]}
       onLeftCollapsedChange={setLeftCollapsed}
       onRightCollapsedChange={setRightCollapsed}
       left={
@@ -1282,7 +1292,7 @@ export default function App() {
           }}
           detailId={detailId}
           onDetailChange={setDetailId}
-          collapsed={leftCollapsed}
+          collapsed={leftCollapsed && !narrow}
           onCollapsedChange={setLeftCollapsed}
           showAdd={false}
           showSearch={false}
@@ -1360,7 +1370,7 @@ export default function App() {
           selectedId={session.selectedId}
           onSelectedChange={(id) => dispatch({ type: "patch", patch: { selectedId: id } })}
           onNodeSelect={handleNodeSelect}
-          collapsed={rightCollapsed}
+          collapsed={rightCollapsed && !narrow}
           onCollapsedChange={setRightCollapsed}
           labels={{
             emptyTitle: "그림이 여기에 그려집니다",

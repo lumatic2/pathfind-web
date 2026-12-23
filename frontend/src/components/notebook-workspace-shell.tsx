@@ -42,8 +42,16 @@ export type NotebookWorkspaceShellProps = {
   ratios?: [number, number, number]
   /** 드래그·키보드 리사이즈 결과(%) */
   onRatiosChange?: (ratios: [number, number, number]) => void
+  /** 좁은 화면(768 미만)에서 보이는 칸 — 세 칸이 나란히 서지 못해 탭으로 하나씩 보인다 */
+  narrowTab?: ShellColumn
+  onNarrowTabChange?: (tab: ShellColumn) => void
+  /** 좁은 화면 탭 이름 — [왼쪽, 가운데, 오른쪽] */
+  narrowLabels?: [string, string, string]
   className?: string
 }
+
+export type ShellColumn = "left" | "center" | "right"
+const SHELL_COLUMNS: ShellColumn[] = ["left", "center", "right"]
 
 // ── 치수 (관측 §1·§1-1·§4-1 — px 리터럴은 여기 한 곳) ───────────────────────────
 export const TOPBAR_PX = 64
@@ -59,16 +67,20 @@ export const EXPAND_MS = 0
 const DEFAULT_RATIOS: [number, number, number] = [25, 48, 25]
 const EASE = "ease-in-out"
 
-function usePrefersReducedMotion(): boolean {
-  const [reduce, setReduce] = useState(() => (typeof window !== "undefined" ? window.matchMedia("(prefers-reduced-motion: reduce)").matches : false))
+function useMediaQuery(query: string): boolean {
+  const [match, setMatch] = useState(() => (typeof window !== "undefined" ? window.matchMedia(query).matches : false))
   useEffect(() => {
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
-    const on = () => setReduce(mq.matches)
+    const mq = window.matchMedia(query)
+    const on = () => setMatch(mq.matches)
+    on()
     mq.addEventListener("change", on)
     return () => mq.removeEventListener("change", on)
-  }, [])
-  return reduce
+  }, [query])
+  return match
 }
+const usePrefersReducedMotion = () => useMediaQuery("(prefers-reduced-motion: reduce)")
+/** 세 칸이 나란히 서지 못하는 폭 — Tailwind `max-md:` 와 같은 경계 */
+export const useNarrowShell = () => useMediaQuery("(max-width: 767px)")
 
 /**
  * 열 접힘 폭 전이 — flex 가 정한 폭(auto)에서 56 으로는 CSS 가 보간하지 못하므로, 접히는 순간 현재 폭을 px 로 고정한 뒤
@@ -195,7 +207,8 @@ function Resizer({ onDrag, onStart, onReset, disabled, label }: { onDrag: (dx: n
   )
 }
 
-export function NotebookWorkspaceShell({ topbar, left, center, right, leftCollapsed, rightCollapsed, onLeftCollapsedChange: _onLeft, onRightCollapsedChange: _onRight, detail = null, footer, ratios: ratiosProp = DEFAULT_RATIOS, onRatiosChange, className }: NotebookWorkspaceShellProps) {
+export function NotebookWorkspaceShell({ topbar, left, center, right, leftCollapsed, rightCollapsed, onLeftCollapsedChange: _onLeft, onRightCollapsedChange: _onRight, detail = null, footer, ratios: ratiosProp = DEFAULT_RATIOS, onRatiosChange, narrowTab = "center", onNarrowTabChange, narrowLabels = ["출처", "대화", "결과"], className }: NotebookWorkspaceShellProps) {
+  const narrow = useNarrowShell()
   const leftRef = useRef<HTMLDivElement>(null)
   const centerRef = useRef<HTMLDivElement>(null)
   const rightRef = useRef<HTMLDivElement>(null)
@@ -244,24 +257,42 @@ export function NotebookWorkspaceShell({ topbar, left, center, right, leftCollap
   useCollapsibleColumn(leftRef, leftCollapsed, `0 1 ${ratios[0]}%`, animate, EXPAND_MS, COLLAPSE_MS)
   useCollapsibleColumn(rightRef, rightCollapsedEff, detail === "right" ? `0 0 ${detailW}px` : `0 1 ${ratios[2]}%`, animate, EXPAND_MS, COLLAPSE_MS)
   const card = "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl bg-card"
+  // 좁은 화면: 세 칸을 같은 자리에 겹쳐 두고 고른 것만 보인다. `display: none` 이면 마인드맵이 폭 0 으로 그려진다.
+  const place = (col: ShellColumn) => cn(card, narrow && "absolute inset-0 [inline-size:auto]! [min-inline-size:0]!", narrow && col !== narrowTab && "invisible")
   return (
     <div data-notebook-shell data-detail={detail ?? undefined} className={cn("flex h-full min-h-0 w-full flex-col bg-muted text-foreground dark:bg-background", className)}>
       <div data-shell-topbar className="flex shrink-0 items-center" style={{ height: TOPBAR_PX }}>
         {topbar}
       </div>
+      {narrow && (
+        <div role="tablist" aria-label="보이는 칸" data-shell-tabs className="mb-2 grid shrink-0 grid-cols-3 gap-1 rounded-full bg-foreground/5 p-1" style={{ marginInline: MARGIN_PX }}>
+          {SHELL_COLUMNS.map((col, i) => (
+            <button
+              key={col}
+              type="button"
+              role="tab"
+              aria-selected={col === narrowTab}
+              onClick={() => onNarrowTabChange?.(col)}
+              className={cn("h-10 rounded-full text-sm outline-none ring-ring focus-visible:ring-2", col === narrowTab ? "bg-card font-medium text-foreground" : "text-muted-foreground")}
+            >
+              {narrowLabels[i]}
+            </button>
+          ))}
+        </div>
+      )}
       {/* 갭 16 은 리사이즈 손잡이(Resizer)가 차지한다 — `gap` 대신 요소로 두어 커서·드래그를 받는다 */}
-      <div ref={colsRef} data-shell-columns className="flex min-h-0 flex-1" style={{ marginInline: MARGIN_PX, marginBottom: footer == null ? MARGIN_PX : 0 }}>
+      <div ref={colsRef} data-shell-columns className="relative flex min-h-0 flex-1" style={{ marginInline: MARGIN_PX, marginBottom: footer == null ? MARGIN_PX : 0 }}>
         {/* 좌·우 열의 flex/inline-size/transition 은 useCollapsibleColumn 이 인라인으로 소유한다 */}
-        <div ref={leftRef} data-shell-col="left" data-collapsed={leftCollapsed ? "" : undefined} className={card}>
+        <div ref={leftRef} data-shell-col="left" data-collapsed={leftCollapsed ? "" : undefined} className={place("left")}>
           {left}
         </div>
-        <Resizer label="출처 · 채팅 폭 조절" disabled={leftCollapsed} onStart={startDrag} onDrag={dragLeft} onReset={reset} />
+        {!narrow && <Resizer label="출처 · 채팅 폭 조절" disabled={leftCollapsed} onStart={startDrag} onDrag={dragLeft} onReset={reset} />}
         {/* 가운데 열 — 전이 없음. 양옆이 접히면 남는 폭을 전부 먹는다 (M117-052) */}
-        <div ref={centerRef} data-shell-col="center" className={card} style={{ flex: anyCollapsed ? "1 1 0%" : `0 1 ${ratios[1]}%`, transition: "none" }}>
+        <div ref={centerRef} data-shell-col="center" className={place("center")} style={{ flex: anyCollapsed ? "1 1 0%" : `0 1 ${ratios[1]}%`, transition: "none" }}>
           {center}
         </div>
-        <Resizer label="채팅 · 스튜디오 폭 조절" disabled={rightCollapsedEff} onStart={startDrag} onDrag={dragRight} onReset={reset} />
-        <div ref={rightRef} data-shell-col="right" data-collapsed={rightCollapsedEff ? "" : undefined} className={card}>
+        {!narrow && <Resizer label="채팅 · 스튜디오 폭 조절" disabled={rightCollapsedEff} onStart={startDrag} onDrag={dragRight} onReset={reset} />}
+        <div ref={rightRef} data-shell-col="right" data-collapsed={rightCollapsedEff ? "" : undefined} className={place("right")}>
           {right}
         </div>
       </div>
@@ -313,12 +344,12 @@ function TopbarButton({ children, icon, primary, ...rest }: { children: ReactNod
         // 채운 버튼은 **브랜드 보라**다(2026-09-15). 먹(`bg-foreground`)이던 동안 앱에서 유일한
         // 검정 채움이라 랜딩 보라 CTA 에서 넘어오면 여기서 색이 끊겼다.
         primary ? "bg-primary pl-3 pr-4 font-normal text-primary-foreground hover:bg-primary/90" : "border border-border pl-2 pr-3 font-medium text-foreground hover:bg-foreground/8",
-        icon ? "" : primary ? "px-4" : "px-3",
+        icon ? "max-md:w-10 max-md:h-10 max-md:justify-center max-md:p-0" : primary ? "px-4" : "px-3",
       )}
       {...rest}
     >
       {icon}
-      {children}
+      {icon ? <span className="max-md:sr-only">{children}</span> : children}
     </button>
   )
 }
@@ -388,7 +419,7 @@ export type NotebookTopbarProps = {
 export function NotebookTopbar({ title, onTitleChange, titleFallback = "제목 없는 노트북", actions = [], statusSlot, user, onSignIn, onSignOut, avatar, labels, className }: NotebookTopbarProps) {
   const L = { title: "노트북 제목", signIn: "로그인", signOut: "로그아웃", ...labels }
   return (
-    <div className={cn("flex w-full items-center justify-between gap-4 px-4", className)}>
+    <div className={cn("flex w-full items-center justify-between gap-4 px-4 max-md:gap-2", className)}>
       {onTitleChange ? (
         <EditableText
           as="h1"
@@ -397,7 +428,7 @@ export function NotebookTopbar({ title, onTitleChange, titleFallback = "제목 �
           fallback={titleFallback}
           aria-label={L.title}
           data-shell-title
-          className="min-w-0 max-w-[40%] truncate font-normal focus:overflow-visible focus:whitespace-normal"
+          className="min-w-0 max-w-[40%] truncate font-normal focus:overflow-visible focus:whitespace-normal max-md:max-w-none max-md:flex-1 max-md:text-base!"
           style={{ fontSize: 22, lineHeight: "36px" }}
         />
       ) : (
@@ -405,7 +436,7 @@ export function NotebookTopbar({ title, onTitleChange, titleFallback = "제목 �
           {title}
         </h1>
       )}
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex shrink-0 items-center gap-3 max-md:gap-1.5">
         {actions.map((a) => (
           <TopbarButton key={a.id} icon={a.icon} primary={a.primary} onClick={a.onClick} disabled={a.disabled} title={a.title} data-shell-action={a.id}>
             {a.label}
