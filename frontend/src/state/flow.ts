@@ -836,8 +836,8 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
       msg(
         "assistant",
         failed
-          ? `🛠️ 조사를 마쳤습니다! ${after.stages.length - failed}개 단계가 채워졌고 ${failed}개는 실패했습니다. 오른쪽 마인드맵에서 궁금한 것을 누르면 설명해 드려요.`
-          : "🛠️ 조사를 마쳤습니다! 오른쪽 마인드맵에서 궁금한 것을 누르면 설명해 드려요.",
+          ? `🛠️ 조사를 마쳤습니다! ${after.stages.length - failed}개 단계가 채워졌고 ${failed}개는 실패했습니다. 마인드맵에서 궁금한 것을 누르면 설명해 드려요.`
+          : "🛠️ 조사를 마쳤습니다! 마인드맵에서 궁금한 것을 누르면 설명해 드려요.",
         { kind: "progress" },
       ),
     )
@@ -895,7 +895,7 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
         },
       )
     }
-    add(msg("assistant", "🛠️ 조사를 마쳤습니다! 오른쪽 마인드맵에서 궁금한 것을 누르면 설명해 드려요.", { kind: "progress" }))
+    add(msg("assistant", "🛠️ 조사를 마쳤습니다! 마인드맵에서 궁금한 것을 누르면 설명해 드려요.", { kind: "progress" }))
     patch({ busy: false, phase: "ready" })
     void reinforceWithHermes(s.summary)
   }, [add, patch, runStage, runStageViaHermes, reinforceWithHermes])
