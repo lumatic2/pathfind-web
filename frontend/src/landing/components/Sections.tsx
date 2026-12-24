@@ -135,8 +135,7 @@ export function Quote() {
           {QUOTES.map((qt, i) => (
             <figure className="quote" key={qt.name} aria-hidden={i !== active}>
               <span className="quote__avatar" aria-hidden="true" style={avatarVars(qt.idx)} />
-              <span className="quote__mark" aria-hidden="true">&ldquo;</span>
-              <blockquote className="quote__text">{qt.text}</blockquote>
+              <p className="quote__text">{qt.text}</p>
               <figcaption className="quote__who">
                 <span className="quote__name">{qt.name}</span>
               </figcaption>
