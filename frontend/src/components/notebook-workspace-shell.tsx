@@ -157,13 +157,16 @@ const KEY_STEP_PX = 16
  * 열 사이 갭(16)이 곧 리사이즈 손잡이다 — 마우스를 올리면 `col-resize` 커서, 잡고 끌면 양옆 열의 basis(%) 가 바뀐다.
  * 접힌 열(56 레일) 옆 손잡이는 잠긴다. 상세 모드에서는 우 손잡이가 상세 폭(px)을 끈다. 더블클릭 = 기본 비율·상세 폭 복귀. 방향키 = 16px 걸음.
  */
-function Resizer({ onDrag, onStart, onReset, disabled, label }: { onDrag: (dx: number) => void; onStart: () => void; onReset: () => void; disabled?: boolean; label: string }) {
+function Resizer({ onDrag, onStart, onReset, disabled, label, value }: { value: number; onDrag: (dx: number) => void; onStart: () => void; onReset: () => void; disabled?: boolean; label: string }) {
   const startX = useRef(0)
   return (
     <div
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(value)}
       aria-disabled={disabled || undefined}
       tabIndex={disabled ? -1 : 0}
       data-shell-resizer
@@ -286,12 +289,12 @@ export function NotebookWorkspaceShell({ topbar, left, center, right, leftCollap
         <div ref={leftRef} data-shell-col="left" data-collapsed={leftCollapsed ? "" : undefined} className={place("left")}>
           {left}
         </div>
-        {!narrow && <Resizer label="조사 결과 · 대화 폭 조절" disabled={leftCollapsed} onStart={startDrag} onDrag={dragLeft} onReset={reset} />}
+        {!narrow && <Resizer label="조사 결과와 대화의 폭 조절" value={ratios[0]} disabled={leftCollapsed} onStart={startDrag} onDrag={dragLeft} onReset={reset} />}
         {/* 가운데 열 — 전이 없음. 양옆이 접히면 남는 폭을 전부 먹는다 (M117-052) */}
         <div ref={centerRef} data-shell-col="center" className={place("center")} style={{ flex: anyCollapsed ? "1 1 0%" : `0 1 ${ratios[1]}%`, transition: "none" }}>
           {center}
         </div>
-        {!narrow && <Resizer label="대화 · 마인드맵 폭 조절" disabled={rightCollapsedEff} onStart={startDrag} onDrag={dragRight} onReset={reset} />}
+        {!narrow && <Resizer label="대화와 마인드맵의 폭 조절" value={ratios[0] + ratios[1]} disabled={rightCollapsedEff} onStart={startDrag} onDrag={dragRight} onReset={reset} />}
         <div ref={rightRef} data-shell-col="right" data-collapsed={rightCollapsedEff ? "" : undefined} className={place("right")}>
           {right}
         </div>
