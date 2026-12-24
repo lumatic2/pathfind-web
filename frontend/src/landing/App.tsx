@@ -32,6 +32,7 @@ export function App() {
   return (
     <>
       <Navbar />
+      <main>
       <ParallaxHero />
       <div ref={rest}>
         <section className="section" id="trust">
@@ -57,6 +58,7 @@ export function App() {
           <div className="container"><StartHelp /></div>
         </section>
       </div>
+      </main>
       <Footer />
     </>
   );
