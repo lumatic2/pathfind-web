@@ -35,7 +35,7 @@ export const content = {
           { label: '인터뷰', href: '#start', desc: '하려는 일을 묻고 정리합니다' },
           { label: '조사', href: '#trust', desc: '이미 있는 것을 찾습니다' },
           { label: '판정', href: '#compare', desc: '가져다 쓸 것과 만들 것을 판단합니다' },
-          { label: '패스', href: '#team', desc: '단계를 그림으로 그립니다' },
+          { label: '패스', href: '#team', desc: '단계별로 그려 드립니다' },
         ],
       },
     ],

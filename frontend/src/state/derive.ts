@@ -672,7 +672,7 @@ export function stageToSourceDoc(slot: StageSlot): SourceDoc {
   // 조사 범위(4차 보강 2 step-20) — 로컬 조사가 채운 단계만. 어떤 물음으로 어느 채널을 몇 번 불렀나.
   if (s.scope) {
     const channels = (s.scope.channels ?? []).map((c) => CHANNEL_LABEL[asText(c)] ?? asText(c))
-    lines.push("", `**조사한 곳** — ${channels.length ? channels.join(" · ") : "없음"} · 검색 ${s.scope.calls ?? 0}회`)
+    lines.push("", `**조사한 곳** — ${channels.length ? channels.join(" · ") : "없음"} (모두 ${s.scope.calls ?? 0}회)`)
   }
   if (s.findings?.length) {
     lines.push("", "## 찾은 자료", "")
