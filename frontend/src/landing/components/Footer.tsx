@@ -87,7 +87,7 @@ export function Footer() {
             {content.footer.powered.label}
             <img src={upstageWordmark} alt={content.footer.powered.alt} />
           </a>
-          <nav className="tmfn" aria-label="Footer">
+          <nav className="tmfn" aria-label="바닥글">
             {COLUMNS.map(c => <FooterCol key={c.title} col={c} />)}
           </nav>
         </div>

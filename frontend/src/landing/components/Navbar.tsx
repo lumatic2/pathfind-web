@@ -116,7 +116,7 @@ export function Navbar() {
     <header className="nav">
       <div className="container nav__inner">
         <a className="nav__logo" href="/" aria-label={`${content.brand.name} home`}><Logo /></a>
-        <nav className="nav__menu" aria-label="Main">
+        <nav className="nav__menu" aria-label="주 메뉴">
           {N.menus.map((m) => (
             <MegaPanel key={m.label} label={m.label} href={m.href} size={m.size} items={m.items} />
           ))}

@@ -144,14 +144,14 @@ export function Quote() {
           ))}
         </div>
       </div>
-      <div className="quote__nav" role="tablist" aria-label="Testimonials">
+      <div className="quote__nav" role="tablist" aria-label="예시">
         {QUOTES.map((qt, i) => (
           <button
             key={qt.name}
             type="button"
             role="tab"
             aria-selected={i === active}
-            aria-label={`Testimonial ${i + 1}`}
+            aria-label={`예시 ${i + 1}`}
             className="quote__dot"
             onClick={() => setActive(i)}
           />

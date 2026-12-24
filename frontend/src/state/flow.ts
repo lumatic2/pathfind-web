@@ -762,7 +762,7 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
     }
     // 조사 시작 줄 — 인터뷰 마지막 응답이 지어 준 한 줄, 없으면 고정 문장(5차 step-7).
     // ⚠ `pinned` 가 있어야 「조사 과정」 아코디언 밖에 남는다 — 모델이 지은 문구는 `ALWAYS_VISIBLE` 허용목록에 걸릴 수 없다.
-    if (!retrying) add(msg("assistant", "실행 순서와 먼저 해 본 사례를 찾아 단계를 정하고 있습니다.", { kind: "progress", pinned: true }))
+    if (!retrying) add(msg("assistant", "먼저 해 본 사람들은 어떤 순서로 했는지 찾아보고 단계를 정하겠습니다.", { kind: "progress", pinned: true }))
     const planningAttempt = { approved: true as const, summary, status: "pending" as const }
     sessionRef.current = { ...s0, busy: true, phase: "skeleton", planningAttempt }
     patch({ busy: true, phase: "skeleton", error: null, planningAttempt })
@@ -788,7 +788,7 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
       add(
         msg(
           "assistant",
-          `${r.bigPicture.intro}\n\n${planningExplanation(r.bigPicture)}\n\n**단계 ${slots.length}개로 나눴습니다.** 단계마다 웹·후기·국가통계·법령 같은 곳을 뒤져서, 이미 나와 있어 가져다 쓸 것과 직접 만들어야 할 것을 가립니다.\n\n${plan}`,
+          `${r.bigPicture.intro}\n\n${planningExplanation(r.bigPicture)}\n\n**단계 ${slots.length}개로 나눴습니다.** 이제 단계마다 웹 문서, 후기, 국가통계, 법령 같은 곳에서 자료를 찾아 가져다 쓸 것과 직접 만들 것을 나눕니다.\n\n${plan}`,
           { kind: "progress", pinned: true },
         ),
       )
@@ -915,7 +915,7 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
       if (s.busy) return
       const slot = stageNo == null ? null : s.stages.find((x) => x.stage.no === stageNo) ?? null
 
-      add(msg("user", `「${node.label}」이 뭔가요?`))
+      add(msg("user", `「${node.label}」 항목을 설명해 주세요.`))
       patch({ busy: true, error: null, selectedId: node.id })
       // 진한 바탕은 「지금 이 노드를 설명하는 중」 신호다 — 답이 오면(실패해도) 원래 색으로 돌아온다(4차 보강 step-8a, H7).
       try {

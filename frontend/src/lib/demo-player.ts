@@ -137,7 +137,7 @@ export async function playback<T>(path: string, body: unknown): Promise<T> {
        1단계 설명이 나온다(2026-09-20 실측). 없으면 없다고 말한다. */
     await wait(MIN_MS)
     return {
-      explanation: "이 단계 설명은 데모 녹화에 담겨 있지 않습니다. 설명이 담긴 단계를 눌러 보세요.",
+      explanation: "이 항목의 설명은 데모에 담겨 있지 않습니다. 1단계를 누르면 설명을 볼 수 있습니다.",
       citationTitles: [],
       citationIds: [],
       followups: [],

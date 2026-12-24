@@ -49,7 +49,7 @@ export function restoreSession(parsed: Session): Session {
   const interrupted = parsed.planningAttempt?.status === "pending"
   return {
     ...parsed, stages, busy: false, selectedId: null,
-    error: interrupted ? "단계를 정하던 요청이 중단됐습니다. 조사 다시 시작을 눌러 주세요." : parsed.planningAttempt?.status === "failed" ? parsed.error : null,
+    error: interrupted ? "단계를 정하다가 중단됐습니다. 「조사 다시 시작」을 눌러 주세요." : parsed.planningAttempt?.status === "failed" ? parsed.error : null,
     planningAttempt: interrupted ? { ...parsed.planningAttempt!, status: "failed" } : parsed.planningAttempt,
     exportState: { ...parsed.exportState, busy: false },
     phase: parsed.phase === "skeleton" || interrupted ? "confirm" : stages.some(s => s.status === "pending") && parsed.phase === "ready" ? "researching" : parsed.phase,

@@ -286,12 +286,12 @@ export function NotebookWorkspaceShell({ topbar, left, center, right, leftCollap
         <div ref={leftRef} data-shell-col="left" data-collapsed={leftCollapsed ? "" : undefined} className={place("left")}>
           {left}
         </div>
-        {!narrow && <Resizer label="출처 · 채팅 폭 조절" disabled={leftCollapsed} onStart={startDrag} onDrag={dragLeft} onReset={reset} />}
+        {!narrow && <Resizer label="조사 결과 · 대화 폭 조절" disabled={leftCollapsed} onStart={startDrag} onDrag={dragLeft} onReset={reset} />}
         {/* 가운데 열 — 전이 없음. 양옆이 접히면 남는 폭을 전부 먹는다 (M117-052) */}
         <div ref={centerRef} data-shell-col="center" className={place("center")} style={{ flex: anyCollapsed ? "1 1 0%" : `0 1 ${ratios[1]}%`, transition: "none" }}>
           {center}
         </div>
-        {!narrow && <Resizer label="채팅 · 스튜디오 폭 조절" disabled={rightCollapsedEff} onStart={startDrag} onDrag={dragRight} onReset={reset} />}
+        {!narrow && <Resizer label="대화 · 마인드맵 폭 조절" disabled={rightCollapsedEff} onStart={startDrag} onDrag={dragRight} onReset={reset} />}
         <div ref={rightRef} data-shell-col="right" data-collapsed={rightCollapsedEff ? "" : undefined} className={place("right")}>
           {right}
         </div>

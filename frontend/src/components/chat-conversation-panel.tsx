@@ -634,7 +634,7 @@ function Suggestions({
             data-direct-input={directInputLabel && s === directInputLabel ? "" : undefined}
             onClick={() => onPick?.(s)}
             disabled={isDisabled}
-            title={isDisabled ? "데모에는 이 갈래가 담겨 있지 않습니다" : undefined}
+            title={isDisabled ? "이 답은 데모에서 고를 수 없습니다" : undefined}
             className={cn(
               "inline-flex max-w-full flex-col items-start justify-center border border-border px-5 text-left text-sm leading-6 outline-none ring-ring ring-offset-2 ring-offset-background focus-visible:ring-2",
               // 한 줄짜리는 종전 그대로 알약, 이유가 붙어 두 줄이 되면 둥근 사각이 된다(알약은 두 줄에서 양 끝이 뭉개진다)
@@ -742,7 +742,7 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
           컨테이닝 블록이 최초 컨테이닝 블록(뷰포트)이 된다 — 그러면 이 상자의 `overflow-y-auto`
           가 **그 스팬들을 못 자르고** 문서 전체가 말풍선 수만큼 길어진다(실측 1280×800·80줄에서
           `documentElement.scrollHeight` 7992, 페이지 스크롤 7192px). 이 한 단어가 그 사슬을 닫는다. */}
-      <div ref={threadRef} aria-label="Conversation" className="relative flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-live="polite">
+      <div ref={threadRef} aria-label="대화" className="relative flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-live="polite">
         {zeroState ? (
           // 원본 §3 빈 상태 — 좌정렬 컨테이너(패딩 48 40 · max 672) · 👋 48 · 제목 32/40 400 · 본문 14/24 · 유도 14/24 500 · 칩 세로
           <div data-chat-zero className="flex flex-col items-start gap-4" style={{ padding: `${ZERO_PAD_Y_PX - 16}px ${ZERO_PAD_X_PX - 16}px`, maxWidth: ZERO_MAX_PX }}>
@@ -859,12 +859,12 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
               <span data-chat-waiting-elapsed className="shrink-0 text-sm leading-6 text-muted-foreground/70 tabular-nums">
                 {formatElapsed(waitingSeconds)}
               </span>
-              <span className="sr-only">Assistant is typing</span>
+              <span className="sr-only">답을 쓰는 중</span>
             </div>
           ) : (
           <div className="flex justify-start" aria-hidden="false">
             <div className={cn("flex items-center gap-1 rounded-lg rounded-bl-sm bg-muted px-3 py-2.5 origin-bottom-left", ENTER_IN)}>
-              <span className="sr-only">Assistant is typing</span>
+              <span className="sr-only">답을 쓰는 중</span>
               {[0, 1, 2].map((dot) => (
                 <span
                   key={dot}
@@ -918,7 +918,7 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
           <div className="flex items-end gap-3 rounded-2xl border border-muted-foreground/60 bg-card px-4 py-3 motion-safe:transition-[border-color,box-shadow] focus-within:border-foreground focus-within:ring-1 focus-within:ring-foreground">
             <textarea
               ref={composerRef}
-              aria-label="Message"
+              aria-label="메시지"
               className="max-h-72 flex-1 resize-none bg-transparent py-2 text-base leading-6 outline-none placeholder:text-muted-foreground"
               placeholder={composerPlaceholder}
               disabled={composerLocked}
@@ -938,7 +938,7 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
               </span>
             ) : null}
             <button
-              aria-label="Send message"
+              aria-label="보내기"
               data-chat-send
               className={cn(
                 "inline-flex shrink-0 items-center justify-center rounded-full outline-none ring-ring ring-offset-2 ring-offset-card focus-visible:ring-2",
@@ -969,7 +969,7 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
         <div className="flex items-end gap-1 rounded-3xl border border-input bg-background px-3 py-1 transition-shadow focus-within:ring-2 focus-within:ring-ring">
           <textarea
             ref={composerRef}
-            aria-label="Message"
+            aria-label="메시지"
             className="max-h-32 min-h-11 flex-1 resize-none bg-transparent py-2.5 text-sm outline-none placeholder:text-muted-foreground sm:min-h-9 sm:py-2"
             placeholder="Message…"
             rows={1}
@@ -989,7 +989,7 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
           ) : null}
           {draft.trim().length > 0 && (
             <button
-              aria-label="Send message"
+              aria-label="보내기"
               className={cn(
                 "mb-1 shrink-0 rounded-full px-2 py-1.5 text-sm font-semibold text-primary",
                 "motion-safe:animate-[chat-message-in_0.15s_ease-out]",

@@ -623,7 +623,7 @@ export function findingToSourceDoc(s: Stage, f: Finding, i: number): SourceDoc {
   const lines: string[] = [`# ${asText(f.name)}`, ""]
   lines.push(`**종류** — ${asText(f.kind) || "자료"} · **단계** — ${s.no}. ${asText(s.title)}${f.url ? ` · **출처** — ${asText(f.url)}` : ""}`)
   // 근거 등급·채널(4차 보강 2 step-20) — 로컬 조사가 채운 자료만 갖는다. 프로덕션 자료는 이 줄이 없다.
-  if (f.grade || f.channel) lines.push(`**근거 등급** — ${asText(f.grade) || "확인 불가"}${f.channel ? ` · **채널** — ${CHANNEL_LABEL[asText(f.channel)] ?? asText(f.channel)}` : ""}`)
+  if (f.channel) lines.push(`**찾은 곳** — ${CHANNEL_LABEL[asText(f.channel)] ?? asText(f.channel)}`)
   lines.push("", "## 근거")
   if (f.evidence) lines.push(`- ${asText(f.evidence)}`)
   if (f.query) lines.push(`- 찾은 검색어 — ${asText(f.query)}`)
@@ -672,8 +672,7 @@ export function stageToSourceDoc(slot: StageSlot): SourceDoc {
   // 조사 범위(4차 보강 2 step-20) — 로컬 조사가 채운 단계만. 어떤 물음으로 어느 채널을 몇 번 불렀나.
   if (s.scope) {
     const channels = (s.scope.channels ?? []).map((c) => CHANNEL_LABEL[asText(c)] ?? asText(c))
-    const planned = (s.scope.planned ?? []).map((c) => CHANNEL_LABEL[asText(c)] ?? asText(c))
-    lines.push("", `**조사 범위** — ${asText(s.scope.claimType) || "확인 불가"} · 채널 ${channels.length ? channels.join(" · ") : "없음"} · 호출 ${s.scope.calls ?? 0}회${planned.length ? ` · 규칙으로 미리 돌린 채널 ${planned.join(" · ")}` : ""}`)
+    lines.push("", `**조사한 곳** — ${channels.length ? channels.join(" · ") : "없음"} · 검색 ${s.scope.calls ?? 0}회`)
   }
   if (s.findings?.length) {
     lines.push("", "## 찾은 자료", "")
@@ -718,7 +717,7 @@ export function itemToSourceDoc(s: Stage, kind: "task" | "todo", t: Task | Todo,
   } else {
     const td = t as Todo
     const owner = asText(td.owner)
-    lines.push(`**종류** — 역할 나눔 · **누가** — ${owner || "확인 불가"} · ${stageLine}`, "", "## 무엇을", `- ${task}`)
+    lines.push(`**종류** — 역할 나눔 · **방법** — ${owner || "확인 불가"} · ${stageLine}`, "", "## 무엇을", `- ${task}`)
     if (td.note) lines.push("", "## 메모", `- ${asText(td.note)}`)
   }
   const related = (s.findings ?? []).slice(0, 3).map((f) => asText(f.name)).filter(Boolean)
@@ -800,7 +799,7 @@ export function planningExplanation(bp: BigPicture): string {
   if (!p) return ""
   const brief = (text: string, limit: number) => text.length > limit ? text.slice(0, limit) + "…" : text
   if (p.mode === "research-informed") return [p.researchNotes?.length ? "**사례를 참고해 목표에 맞는 실행 단계를 제안했습니다.**" : "**인터뷰 내용을 바탕으로 실행 단계 초안을 제안했습니다.**", "", brief(p.basisSummary, 400),
-    "", "단계와 순서는 사용자 상황에 맞춘 제안입니다. 참고 자료와 단계별 설계 이유는 왼쪽 **단계를 정할 때 참고한 자료**에서 볼 수 있습니다.",
+    "", "단계와 순서는 말씀하신 상황에 맞춘 제안입니다. 참고한 자료와 단계를 이렇게 나눈 이유는 조사 결과의 **단계를 정할 때 참고한 자료**에서 볼 수 있습니다.",
     ...(p.warnings.length ? ["", brief(p.warnings[0], 180)] : [])].join("\n")
   const source = p.stageBasis.find(b => b.basis === "source")
   const adaptation = p.stageBasis.find(b => b.basis === "adaptation")
@@ -819,12 +818,13 @@ export function planningSourceDoc(bp: BigPicture | null): SourceDoc | null {
   const p = bp?.planning
   if (!p) return null
   const safe = (s: string) => String(s).replace(/\s+/g, " ").replace(/[\\`*_{}\[\]<>#|]/g, "\\$&")
+  const day = (t: string) => { const d = new Date(t); return Number.isNaN(+d) ? safe(t) : `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일` }
   const link = (s: { title: string; url: string }) => /^https?:\/\//.test(s.url)
     ? `[${safe(s.title)}](${s.url.replace(/[()<>\s]/g, c => encodeURIComponent(c).replace(/\(/g, "%28").replace(/\)/g, "%29"))})` : safe(s.title)
   const out = ["# 단계를 정할 때 참고한 자료", "", safe(p.basisSummary), "",
-    `선행 조사 자료 ${p.sources.length}건 · 조회 ${safe(p.researchedAt)}`, "", p.sources.length ? "검색 결과의 제목과 발췌를 읽었습니다. 링크의 본문 전체를 읽은 기록은 아닙니다." : "검색을 시도했지만 참고할 제목·발췌를 얻지 못했습니다.", "", "## 단계별 설계 이유", ""]
+    `먼저 찾아본 자료 ${p.sources.length}건 · ${day(p.researchedAt)}에 찾음`, "", p.sources.length ? "검색 결과의 제목과 발췌만 읽었고 링크의 본문 전체는 읽지 않았습니다." : "검색을 시도했지만 참고할 제목·발췌를 얻지 못했습니다.", "", "## 단계별 설계 이유", ""]
   if (p.mode === "research-informed") {
-    out.push("단계와 순서는 인터뷰 목표에 맞춰 제안한 계획입니다. 아래 자료가 모든 단계나 순서를 직접 증명한다는 뜻은 아닙니다.", "", "## 참고한 조사 내용", "")
+    out.push("단계와 순서는 인터뷰에서 말씀하신 목표에 맞춘 제안입니다. 아래 자료가 모든 단계와 순서를 뒷받침하지는 않습니다.", "", "## 참고한 조사 내용", "")
     for (const note of p.researchNotes ?? []) {
       const source = p.sources.find(s => s.id === note.sourceId)
       if (source) out.push(`- ${link(source)}`, `  > ${safe(note.excerpt)}`, "")
@@ -841,11 +841,11 @@ export function planningSourceDoc(bp: BigPicture | null): SourceDoc | null {
     }
   }
   out.push("## 검색에서 확인한 자료", "")
-  for (const s of p.sources) out.push(`### ${safe(s.id)} · ${link(s)}`, "", safe(s.snippet), "", `검색어: ${s.queries.map(safe).join(" · ")} · 조회 ${safe(s.accessedAt)}`, "")
+  for (const s of p.sources) out.push(`### ${safe(s.id)} · ${link(s)}`, "", safe(s.snippet), "", `검색어: ${s.queries.map(safe).join(" · ")} · ${day(s.accessedAt)}에 찾음`, "")
   out.push("## 검색 기록", "")
   for (const t of p.trace) out.push(`- ${safe(t.query)} · ${{ webkr: "웹", blog: "블로그", cafearticle: "카페" }[t.channel] ?? safe(t.channel)} · ${{ success: "검색 완료", empty: "결과 없음", error: "연결 실패" }[t.status]} · ${t.count}건`)
   for (const warning of p.warnings) out.push("", safe(warning))
-  return { id: "planning-sources", kind: "summary", stageNo: 0, title: "단계를 정할 때 참고한 자료", subtitle: `선행 조사 자료 ${p.sources.length}건`, markdown: out.join("\n"), status: "done" }
+  return { id: "planning-sources", kind: "summary", stageNo: 0, title: "단계를 정할 때 참고한 자료", subtitle: `자료 ${p.sources.length}건`, markdown: out.join("\n"), status: "done" }
 }
 
 /**

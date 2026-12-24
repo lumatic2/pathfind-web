@@ -295,7 +295,7 @@ function CitationBadge({ citation, doc, cardText, onOpen }: { citation: ChatCita
             onClick={openDoc}
             className="mt-1 self-start rounded-md border border-border px-2 py-0.5 text-xs font-medium leading-5 text-foreground outline-none ring-ring ring-offset-2 ring-offset-popover hover:bg-muted focus-visible:ring-2"
           >
-            소스 보기
+            자료 보기
           </button>
         ) : null}
       </span>
@@ -359,7 +359,7 @@ const DEFAULT_FOLLOWUPS = ["이 패스에서 먼저 할 일은?", "직접 만들
 /** 이 칩은 보내지 않고 PATH.md 창을 연다 — 승인 칩과 같은 클라이언트 처리(메시지 추가 0). */
 const DOWNLOAD_LABEL = DEFAULT_FOLLOWUPS[2]
 /** 보관 실패 한 줄(문구 정본 §2-14) — 저장 공간이 찼을 때. 새 로드맵·열기는 그대로 진행된다. */
-const SAVE_FAILED = "이 패스를 보관하지 못했습니다 — 브라우저 저장 공간이 찼습니다."
+const SAVE_FAILED = "저장 공간이 차서 보관하지 못했습니다. 목록에서 패스를 지워 주세요."
 const formatSavedAt = (iso: string) => {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return "확인 불가"
@@ -384,7 +384,7 @@ function SourceBody({ doc, card, loading }: { doc: SourceDoc; card?: string; loa
       {renderMarkdown(card ?? doc.markdown, {})}
       {loading ? (
         <p data-source-card-loading className="text-muted-foreground">
-          카드를 채우는 중…
+          자료를 정리하는 중…
         </p>
       ) : null}
     </div>
@@ -451,9 +451,10 @@ export default function App() {
      녹화(`bundle`)는 모듈 메모리에만 있어 함께 돌아오지 않는다. 그 상태에서는 모든 칩이 죽고
      입력창도 잠겨 **되돌아갈 입구가 화면에 없다**. 복원된 첫 사용자 발화로 시나리오를 다시 고른다. */
   useEffect(() => {
-    if (!DEMO || activeScenario()) return
+    if (!DEMO) return
     const first = session.messages.find((m) => m.role === "user")
-    if (!first?.text) return
+    // 목록에서 다른 예시로 만든 패스를 열면 녹화도 그 예시의 것으로 바꾼다
+    if (!first?.text || activeScenario()?.opening?.trim() === first.text.trim()) return
     void selectScenarioByOpening(first.text).then((ok) => {
       if (ok) setDemoBundleId(activeScenario()?.id ?? null)
     })
@@ -1062,7 +1063,7 @@ export default function App() {
       className="min-w-0 flex-1 pl-0"
       title={title}
       onTitleChange={setMapTitle}
-      titleFallback="제목 없는 패스"
+      titleFallback="제목 없는 패스" labels={{ title: "패스 제목" }}
       actions={[
         { id: "new", label: "새 패스", icon: <Plus aria-hidden />, onClick: askNewRoadmap },
         { id: "roadmaps", label: "목록", icon: <Library aria-hidden />, onClick: openRoadmapList },
@@ -1086,7 +1087,7 @@ export default function App() {
           <span
             data-quota-badge
             title={quota.unlimited
-              ? "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 횟수 제한은 없습니다."
+              ? DEMO ? "실제로 돌린 조사를 녹화한 데모입니다. 횟수 제한은 없습니다." : "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 횟수 제한은 없습니다."
               : "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 이 브라우저에서 2번까지 해 보실 수 있어요."}
             className={`rounded-full border border-border px-3 py-1 text-sm text-muted-foreground${quota.unlimited ? " max-md:hidden" : ""}`}
           >
@@ -1105,7 +1106,7 @@ export default function App() {
         <DialogTitle className="pr-8 text-lg font-normal">내 패스 목록</DialogTitle>
         {/* ⚠ 안내 문구는 뺐다 (8차 육안 3라운드 — 2026-09-16 사용자 「문구 삭제」). 목록이 스스로 설명한다. */}
         {roadmapList.length === 0 ? (
-          <p data-roadmaps-empty className="py-6 text-center text-sm text-muted-foreground">보관된 패스가 아직 없습니다. 조사가 완주되면 여기에 쌓입니다.</p>
+          <p data-roadmaps-empty className="py-6 text-center text-sm text-muted-foreground">보관된 패스가 아직 없습니다. 조사를 마치면 여기에 보관됩니다.</p>
         ) : (
           <ul data-roadmaps-list className="flex max-h-[60vh] flex-col gap-1 overflow-y-auto">
             {roadmapList.map((r) => {
@@ -1129,7 +1130,7 @@ export default function App() {
                   </div>
                   {deleteArmed === r.id ? (
                     <span data-roadmap-delete-confirm={r.id} className="flex shrink-0 items-center gap-2 text-sm">
-                      <span className="text-muted-foreground">{current ? "보관본만 지웁니다. 화면은 그대로예요." : "이 패스를 지울까요?"}</span>
+                      <span className="text-muted-foreground">{current ? "목록에서만 지웁니다. 화면은 그대로입니다." : "이 패스를 지울까요?"}</span>
                       <button type="button" data-roadmap-delete-yes={r.id} onClick={() => removeRoadmap(r.id)} className="rounded-full border border-destructive px-3 py-1 text-destructive hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         지우기
                       </button>
@@ -1172,7 +1173,9 @@ export default function App() {
       <DialogContent data-new-dialog contentClassName="mx-4 max-w-md gap-3">
         <DialogTitle className="pr-8 text-lg font-normal">새 패스를 여시겠어요?</DialogTitle>
         <p className="text-sm text-muted-foreground">
-          지금 보시는 패스는 목록에 보관되고 화면은 처음부터 다시 시작합니다. 보관한 패스는 「목록」에서 다시 여실 수 있어요.
+          {session.bigPicture
+            ? "지금 보는 패스는 목록에 보관되고 화면은 처음부터 다시 시작합니다. 보관한 패스는 「목록」에서 다시 열 수 있습니다."
+            : "지금까지 나눈 대화는 지워지고 화면은 처음부터 다시 시작합니다."}
         </p>
         <div className="mt-1 flex justify-end gap-2">
           <button
@@ -1207,7 +1210,7 @@ export default function App() {
           /* ⚠ **못 만든 것과 빈 것은 다르다.** 실측에서 `/api/handoff` 가 504 로 떨어졌는데 화면은
              「내보낼 내용이 없다」고 말해, 조사를 마쳤는데도 사용자를 자기 탓으로 돌렸다. 사유를 그대로 보인다. */
           <p data-path-empty className="py-10 text-center text-sm text-muted-foreground">
-            {session.error ? `문서를 만들지 못했습니다 — ${session.error}` : "아직 내보낼 내용이 없습니다. 조사를 마친 뒤에 다시 눌러 주세요."}
+            {session.error ? `문서를 만들지 못했습니다. ${session.error}` : "아직 내보낼 내용이 없습니다. 조사를 마친 뒤에 다시 눌러 주세요."}
           </p>
         ) : (
           <pre data-path-body className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-keep rounded-lg bg-muted px-3 py-2 text-sm leading-6">
@@ -1301,7 +1304,7 @@ export default function App() {
           showMenu={false}
           labels={{
             title: "조사 결과",
-            collapse: "조사 결과 패널 접기",
+            collapse: "조사 결과 패널 접기", guide: "자료 정보",
             expand: "조사 결과 패널 펼치기",
             emptyTitle: "조사 결과물이 여기에 정리됩니다",
             emptyBody: "인터뷰 이후 조사를 시작해보세요.",
@@ -1326,21 +1329,21 @@ export default function App() {
           status={status}
           onSend={handleSend}
           onRetry={flow.retry}
-          errorMessage={session.planningAttempt?.status === "failed" ? session.error ?? undefined : undefined}
-          retryLabel={session.planningAttempt?.status === "failed" ? "조사 다시 시작" : undefined}
+          errorMessage={(session.planningAttempt?.status === "failed" && session.error) || "답을 불러오지 못했습니다. 다시 시도해 주세요."}
+          retryLabel={session.planningAttempt?.status === "failed" ? "조사 다시 시작" : "다시 시도"}
           draft={draft}
           onDraftChange={setDraft}
           suggestions={suggestions}
           onSuggestion={handleSuggestion}
           directInputLabel={DIRECT_INPUT_LABEL}
-          suggestionNotes={{ [APPROVE_LABEL]: APPROVE_NOTE }}
+          suggestionNotes={quota.unlimited ? undefined : { [APPROVE_LABEL]: APPROVE_NOTE }}
           suggestionReasons={suggestionReasons}
           recommendedSuggestion={recommendedSuggestion}
           suggestionsPrompt={
             session.phase === "confirm"
               ? session.planningAttempt?.status === "failed"
                 ? quota.unlimited ? "같은 요약으로 다시 조사합니다." : "같은 요약으로 다시 조사합니다. 이용 횟수는 추가로 차감하지 않습니다."
-                : quota.unlimited ? "이대로 조사를 시작할까요? 몇 분 동안 웹을 살펴봅니다." : `이대로 조사를 시작할까요? 남은 ${quota.remaining}회 중 1회를 씁니다.`
+                : quota.unlimited ? DEMO ? "이대로 조사를 시작할까요? 녹화한 조사를 빠르게 보여 드립니다." : "이대로 조사를 시작할까요? 몇 분 동안 웹을 살펴봅니다." : `이대로 조사를 시작할까요? 남은 ${quota.remaining}회 중 1회를 씁니다.`
               : session.phase === "interview" && session.turnCount > 0
                 ? `몇 가지만 여쭤볼게요 · ${Math.min(session.turnCount + 1, 5)}/5`
                 : undefined
@@ -1373,7 +1376,7 @@ export default function App() {
           collapsed={rightCollapsed && !narrow}
           onCollapsedChange={setRightCollapsed}
           labels={{
-            emptyTitle: "그림이 여기에 그려집니다",
+            emptyTitle: "마인드맵이 여기에 그려집니다",
             emptyBody: "인터뷰가 끝나면 조사를 시작하여 마인드맵을 그려보세요.",
           }}
         />
@@ -1390,10 +1393,12 @@ export default function App() {
           // ⚠ 「창을 닫아도 진행은 계속돼요」는 **Hermes 경로에서만 참이다** — 그 경로는 게이트웨이가
           //    run 을 들고 돌지만, 4함수 경로는 이 창의 자바스크립트가 호출을 이어 간다.
           <span>
-            {`${doneCount}/${session.stages.length} 단계 조사 중 — 보통 3~5분 걸립니다. ` +
-              (session.researchPath === "hermes"
-                ? "창을 닫아도 진행은 계속돼요."
-                : "이 창을 열어 두시면 이어서 진행됩니다.")}
+            {`${doneCount}/${session.stages.length} 단계 조사 중입니다. ` +
+              (DEMO
+                ? "녹화한 조사를 빠르게 보여 드립니다."
+                : session.researchPath === "hermes"
+                  ? "보통 3~5분 걸립니다. 창을 닫아도 계속 진행됩니다."
+                  : "보통 3~5분 걸립니다. 끝날 때까지 이 창을 열어 두세요.")}
           </span>
         ) : session.reinforcing ? (
           // 2파 보강 (6차 하이브리드 ⓐ) — 답은 이미 다 차 있다. 그래서 「조사 중」이 아니라 「더 찾는 중」이라고 말한다.
