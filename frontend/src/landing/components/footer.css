@@ -147,10 +147,11 @@
 .ft__logo { color: var(--primary-foreground); display: inline-flex; }
 /* pathfind 국소 수정 — 로고가 PNG 라 currentColor 를 못 따른다. 보라 색면 위에서는 흰색으로 뒤집는다 */
 .ft__logo img { filter: brightness(0) invert(1); }
-.ft__terms { display: flex; gap: var(--space-6); }
+.ft__terms { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); }
 .ft__terms a {
   color: inherit;
   text-decoration: none;
+  white-space: nowrap;
 }
 .ft__terms a:hover { color: var(--primary-foreground); text-decoration: underline; }
 .ft__terms a:focus-visible {
