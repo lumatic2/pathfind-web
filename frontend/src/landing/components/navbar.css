@@ -74,6 +74,12 @@
   text-decoration-thickness: 2px;
 }
 
+/* 메뉴 이름은 한 줄로 둔다. 폭 768~860 태블릿에서는 오른쪽 묶음의 간격을 줄여 자리를 낸다 */
+.nav__link { white-space: nowrap; }
+@media (min-width: 768px) and (max-width: 860px) {
+  .nav__end { gap: var(--space-2); }
+}
+
 .nav__link,
 .mphb__trigger {
   display: inline-flex;
