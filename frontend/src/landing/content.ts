@@ -62,9 +62,9 @@ export const content = {
      * `--stage-ratio` 가 쥔다. 그래서 판마다 `ratio` 를 적지 않는다(M119 step-3).
      */
     layers: {
-      far: { src: '/hero-far.png' },
-      mid: { src: '/hero-mid.png' },
-      near: { src: '/hero-near.png' },
+      far: { src: '/hero-far.webp' },
+      mid: { src: '/hero-mid.webp' },
+      near: { src: '/hero-near.webp' },
     },
     /**
      * 집 창문 점등 오버레이 — 스크롤을 내리면 하나씩 켜진다.
@@ -99,7 +99,7 @@ export const content = {
      *  묶음은 민간(웹·코드) / 나라(법령·통계·공공데이터)로 가른다. */
     title: { before: '', number: '다섯 곳', after: '에서 찾습니다', line2: ['웹 검색 · 오픈소스', '국가법령 · 국가통계 · 공공데이터'] },
     /** 아바타 시트 5열 × 2행. `idx` 0~9 로 칸을 고른다 */
-    avatars: { src: '/avatars.png', cols: 5, rows: 2 },
+    avatars: { src: '/avatars.webp', cols: 5, rows: 2 },
     /** 동심원 위 아바타 9 — **극좌표**다.
      *  `angle` 은 12시에서 시계방향 도(deg), `r` 은 궤도 반지름 대비 %.
      *  위쪽 절반에만 몰아 두면 아래 절반이 빈 원호로 남는다(진단 D4) — 전주에 흩는다.
