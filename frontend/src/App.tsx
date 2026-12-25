@@ -6,7 +6,7 @@
  * 셸·패널은 어스큐리 레지스트리 자산(`src/components/`)이고 룩은 이 프로젝트가 소유한다(`src/tokens.css`).
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { createPortal } from "react-dom"
+import { createPortal, flushSync } from "react-dom"
 import { Download, FileText, Library, Plus } from "lucide-react"
 import { NotebookWorkspaceShell, NotebookTopbar, MindmapPanel, useNarrowShell, type ShellColumn } from "@/components/notebook-workspace-shell"
 
@@ -22,7 +22,9 @@ import { deleteRoadmap, getRoadmap, listRoadmaps, newRoadmapId, renameRoadmap, s
 import { GroundedSourcePanel, type GroundedSource } from "@/components/grounded-source-panel"
 import { ChatConversationPanel, renderMarkdown, type ChatCitation, type ChatMessage, type ChatStatus } from "@/components/chat-conversation-panel"
 import * as api from "@/lib/api"
-import { DEMO, activeScenario, allowedChoices, answerable, loadScenarios, questionCount, selectScenarioByOpening, type DemoScenario } from "@/lib/demo-player"
+import { DEMO, activeScenario, allowedChoices, answerable, loadRecording, loadScenarios, questionCount, rewind, selectScenario, type DemoScenario } from "@/lib/demo-player"
+import { finishedSession } from "@/lib/demo-finished"
+import { DemoExamples, DemoTopbar } from "@/demo/demo-topbar"
 import { DEFAULT_FOLLOWUPS, GET_PATH as DOWNLOAD_LABEL } from "@/lib/demo-answers"
 import type { MindmapNode } from "@/components/mindmap-spine-tree"
 import { useSession } from "@/state/store"
@@ -31,8 +33,10 @@ import { CHANNEL_NAME } from "@/state/waiting-lines"
 import { applyGlobalCitations, marksAfterPunctuation, stripMarks, buildMindmap, buildSourceDocs, planningSourceDoc, channelTallyLine, displayStageResult, globalCitationNumbers, mindmapLegend, normalizeChoices, sourceAncestors, splitLabel, stageFoundList, stageNoFromNodeId } from "@/state/derive"
 import { phaseLine } from "@/state/waiting-lines"
 import { useQuota } from "@/state/quota"
-import type { ChatEntry, SourceDoc, Stage, StageSlot } from "@/state/types"
+import type { ChatEntry, Finding, SourceDoc, Stage, StageSlot } from "@/state/types"
 import solarMark from "@/assets/solar-mark.png"
+
+const MAP_LABEL = "마인드맵 보기"
 
 /**
  * 접히지 **않는** 진행 줄 (M5 확장 2차 step-5).
@@ -151,7 +155,7 @@ function CitationBadge({ citation, doc, cardText, onOpen }: { citation: ChatCita
    * ⚠ 위에 자리가 없으면 아래로 뒤집는다. 배지와 카드 사이 간격은 **0** 이다 — 간격이 있으면 마우스를 옮기는 동안 닫혀
    *   「소스 보기」를 못 누른다(3차에 밟은 자리).
    */
-  const [pos, setPos] = useState<{ left: number; top: number; below: boolean; ready: boolean } | null>(null)
+  const [pos, setPos] = useState<{ left: number; top: number; below: boolean; room: number; ready: boolean } | null>(null)
   /**
    * 자리 잡기 (8차 육안 2라운드 — 2026-09-16 사용자 지시 그대로):
    *   「사용자 화면 기준으로 공간이 아래에 있으면 아래로, 없으면 위로 나타나야 돼. 우측으로 위치 좀 옮겨야 하고.」
@@ -159,20 +163,25 @@ function CitationBadge({ citation, doc, cardText, onOpen }: { citation: ChatCita
    *    (종전에는 위가 기본이라 글 윗부분을 가렸다.)
    * ⓑ **오른쪽으로 편다** — 배지 왼쪽 모서리에 맞춰 시작한다. 가운데 정렬(-50%)은 글자를 양옆으로 덮었다.
    * ⓒ 화면 밖으로 나가면 **가로로 물린다**(clamp).
+   * ⓓ 고른 쪽에 남은 자리만큼만 키가 큰다(2026-12-26) — 위아래 어디에도 다 들어가지 않는 낮은 창에서 카드의 제목이나
+   *    「자료 보기」가 창 밖으로 잘려 나갔다. 안쪽은 원래 스크롤된다.
    */
+  const fullHeight = useRef(0) // 줄이기 전의 키 — 줄인 뒤의 키로 다시 고르면 스크롤할 때마다 위아래가 바뀐다
   const place = (ready: boolean) => {
     const b = btnRef.current?.getBoundingClientRect()
     if (!b) return
     const margin = 8
     const gap = 6
     const w = popRef.current?.offsetWidth ?? 0
-    const h = popRef.current?.offsetHeight ?? 0
+    if (!ready) fullHeight.current = 0
+    else if (!fullHeight.current) fullHeight.current = popRef.current?.offsetHeight ?? 0
+    const h = fullHeight.current
     let left = b.left
     if (w) left = Math.min(Math.max(left, margin), Math.max(margin, window.innerWidth - w - margin))
-    const roomBelow = window.innerHeight - b.bottom - margin
-    const roomAbove = b.top - margin
+    const roomBelow = window.innerHeight - b.bottom - gap - margin
+    const roomAbove = b.top - gap - margin
     const below = h === 0 ? true : roomBelow >= h || roomBelow >= roomAbove
-    setPos({ left, top: below ? b.bottom + gap : b.top - gap, below, ready })
+    setPos({ left, top: below ? b.bottom + gap : b.top - gap, below, room: Math.max(0, below ? roomBelow : roomAbove), ready })
   }
   useLayoutEffect(() => {
     if (!open) {
@@ -266,8 +275,8 @@ function CitationBadge({ citation, doc, cardText, onOpen }: { citation: ChatCita
           // ⚠ `minHeight` 가 있어야 **근거를 읽을 자리**가 선다. 없으면 카드가 내용 높이로 쪼그라들어
           //   (실측 200px) 스크롤 막대가 설 자리도 없다.
           width: "min(28rem, calc(100vw - 16px))",
-          minHeight: "min(22rem, calc(100vh - 24px))",
-          maxHeight: "min(32rem, calc(100vh - 24px))",
+          minHeight: `min(22rem, ${pos.ready ? `${pos.room}px` : "calc(100vh - 24px)"})`,
+          maxHeight: `min(32rem, ${pos.ready ? `${pos.room}px` : "calc(100vh - 24px)"})`,
         }}
         className="z-50 flex flex-col gap-1 overflow-hidden break-keep rounded-lg border border-border bg-popover px-3 py-2 text-left text-sm leading-6 text-foreground shadow-lg"
       >
@@ -371,11 +380,14 @@ const withDirectInput = (items: string[]) =>
 /**
  * 좌 패널 문서 본문 — 마크다운을 **그려서** 보여 준다(4차 보강 step-12 — `<pre>` 로 별표가 그대로 보이던 것을 채팅 답변과 같은 렌더러로).
  * 자료 문서는 채워진 카드(`session.sourceCards[id]`)가 있으면 그것, 없으면 사실 본문. 채우는 동안 한 줄이 선다(문구 정본 §2-11).
+ * 본문 첫 줄이 문서 머리의 제목과 같으면 뗀다 — 같은 제목이 위아래로 두 번 섰다(근거 카드도 같은 이유로 뗀다).
  */
 function SourceBody({ doc, card, loading }: { doc: SourceDoc; card?: string; loading?: boolean }) {
+  const flat = (t: string) => t.replace(/\s+/g, " ").trim()
+  const text = (card ?? doc.markdown).replace(/^#\s+(.*)\n*/, (line, head: string) => (flat(head) === flat(doc.title) ? "" : line))
   return (
     <div data-source-body data-source-card={card ? "filled" : loading ? "loading" : undefined} className="flex flex-col gap-2 break-keep text-sm leading-6 text-foreground">
-      {renderMarkdown(card ?? doc.markdown, {})}
+      {renderMarkdown(text, {})}
       {loading ? (
         <p data-source-card-loading className="text-muted-foreground">
           자료를 정리하는 중…
@@ -385,9 +397,19 @@ function SourceBody({ doc, card, loading }: { doc: SourceDoc; card?: string; loa
   )
 }
 
-/** 내려받는 문서를 읽기 좋게 고른다 — 가리키는 곳이 없는 번호를 떼고, 기계 시각(`2026-09-19T17:10:15.817Z`)은 우리 날짜(`2026-09-20`)로. */
+/**
+ * 내려받는 문서를 읽기 좋게 고른다 — 가리키는 곳이 없는 번호를 떼고, 기계 시각(`2026-09-19T17:10:15.817Z`)은 우리 날짜(`2026-09-20`)로.
+ * 같은 자료 묶음은 화면과 같은 이름으로 부른다 — 왼쪽 목록의 「단계를 정할 때 참고한 자료」가 여기서만 「선행 조사 자료」였다.
+ */
 const tidyPath = (text: string) =>
-  stripMarks(text).replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, (iso) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }))
+  stripMarks(text)
+    .replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, (iso) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }))
+    .replace(/· 참고 자료 (\d+건)/, "· 찾은 자료 $1")
+    .replace(/^선행 조사 자료(?= \d+건)/m, "단계를 정할 때 참고한 자료")
+    .replace(/^### 선행 조사 출처$/m, "### 단계를 정할 때 참고한 자료")
+
+/** 미리보기는 마크다운을 글자 그대로 보여 준다 — 제목 속 대괄호를 지키는 역슬래시(`\[회원 모집\]`)까지 보이면 깨진 글로 읽혀 화면에서만 뗀다. */
+const withoutEscapes = (text: string) => text.replace(/\\([\\`*_{}[\]()#+\-.!|~<>])/g, "$1")
 
 function downloadText(name: string, text: string) {
   const blob = new Blob([text], { type: "text/markdown;charset=utf-8" })
@@ -408,7 +430,8 @@ function MindmapLegend({ pending }: { pending: boolean }) {
   const items = mindmapLegend(pending)
   return (
     // 카드 없이 배경 위 글자(4차 보강 3 step-22, 사용자 H19 「카드로 감싸지 말고 패널 하단 빈 공간에 배경 위에」). 먹 글자(대비 규칙).
-    <div data-mindmap-legend className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 px-1 py-1 text-sm text-foreground">
+    // 바탕은 패널과 같은 색이라 보이지 않는다 — 다 펼친 마디가 글자 뒤로 지나가 겹쳐 읽히는 것만 막는다.
+    <div data-mindmap-legend className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 rounded-lg bg-card px-1 py-1 text-sm text-foreground">
       {items.map((it) => (
         <span key={it.verdict} data-legend-item data-legend-verdict={it.verdict} title={it.title} className="inline-flex items-center gap-1.5 whitespace-nowrap">
           <span
@@ -434,29 +457,19 @@ export default function App() {
   // 좁은 화면에서는 한 칸씩 본다 — 칸을 접는 일이 없고, 답이 쌓이는 대화가 처음 보이는 칸이다
   const narrow = useNarrowShell()
   const [narrowTab, setNarrowTab] = useState<ShellColumn>("center")
+  /** 좁은 화면에서 마인드맵 칸을 열어 봤나 */
+  const [mapSeen, setMapSeen] = useState(false)
+  const showNarrowTab = (tab: ShellColumn) => {
+    setNarrowTab(tab)
+    if (tab === "right") setMapSeen(true)
+  }
   const [draft, setDraft] = useState("")
   const [detailId, setDetailId] = useState<string | null>(null)
-  /* 데모 빌드(M18) — 첫 화면 카드는 녹화된 시나리오 목록에서 온다. 실 빌드에서는 비어 있고 쓰이지 않는다. */
+  /* 데모 빌드 — 예시는 녹화된 시나리오 목록에서 온다. 실 빌드에서는 비어 있고 쓰이지 않는다. */
   const [demoScenarios, setDemoScenarios] = useState<DemoScenario[]>([])
   /** 재생기가 어느 녹화를 물고 있는지 — 값이 바뀌면 칩 잠금 계산이 다시 돈다. */
   const [demoBundleId, setDemoBundleId] = useState<string | null>(null)
-  useEffect(() => {
-    if (!DEMO) return
-    void loadScenarios().then(setDemoScenarios).catch(() => setDemoScenarios([]))
-  }, [])
-  const demoStarters = useMemo(() => demoScenarios.map((s) => s.opening ?? s.label), [demoScenarios])
-  /* 새로고침 복원(M18 2026-09-20 리뷰 지적 B2) — 세션은 localStorage 에서 돌아오지만 재생기의
-     녹화(`bundle`)는 모듈 메모리에만 있어 함께 돌아오지 않는다. 그 상태에서는 모든 칩이 죽고
-     입력창도 잠겨 **되돌아갈 입구가 화면에 없다**. 복원된 첫 사용자 발화로 시나리오를 다시 고른다. */
-  useEffect(() => {
-    if (!DEMO) return
-    const first = session.messages.find((m) => m.role === "user")
-    // 목록에서 다른 예시로 만든 패스를 열면 녹화도 그 예시의 것으로 바꾼다
-    if (!first?.text || activeScenario()?.opening?.trim() === first.text.trim()) return
-    void selectScenarioByOpening(first.text).then((ok) => {
-      if (ok) setDemoBundleId(activeScenario()?.id ?? null)
-    })
-  }, [session.messages])
+  const [demoFailed, setDemoFailed] = useState(false)
 
   // 새로고침으로 끊긴 조사를 한 번만 이어 받는다
   const resumed = useRef(false)
@@ -518,24 +531,29 @@ export default function App() {
 
   // 자료 카드는 **처음 열 때** 채운다(4차 보강 step-12, 되읽기 ③). 채워지면 세션에 굳어 다시 열어도 호출 0.
   // 한 문서에 호출은 한 번뿐이다 — 열자마자 뒤로 갔다 다시 와도(`inflight`), 폴백으로 못 채웠어도(`tried`) 다시 부르지 않는다.
+  // ⚠ 문서 id(`stage-1-finding-0`)는 **패스끼리 같다**. 그래서 id 가 아니라 자료 자체로 기억하고, 카드가 왔을 때
+  //    화면이 아직 그 자료를 들고 있는지 본다 — 예시를 바꾼 뒤 늦게 온 카드가 다른 예시의 문서에 붙지 않는다(2026-12-26).
   const [cardLoadingId, setCardLoadingId] = useState<string | null>(null)
-  const cardInflight = useRef(new Set<string>())
-  const cardTried = useRef(new Set<string>())
+  const cardInflight = useRef(new WeakSet<Finding>())
+  const cardTried = useRef(new WeakSet<Finding>())
+  const findingAt = (id: string) => {
+    const m = /^stage-(\d+)-finding-(\d+)$/.exec(id)
+    const stage = m ? sessionRef.current.stages.find((x) => x.stage.no === Number(m[1]))?.stage : undefined
+    const finding = m ? stage?.findings?.[Number(m[2])] : undefined
+    return stage && finding ? { stage, finding } : null
+  }
   useEffect(() => {
     if (!detailId) return
-    const doc = findingDocs.byId.get(detailId)
-    if (!doc || session.sourceCards?.[detailId] || cardInflight.current.has(detailId) || cardTried.current.has(detailId)) return
-    const m = /^stage-(\d+)-finding-(\d+)$/.exec(detailId)
-    const slot = m ? session.stages.find((x) => x.stage.no === Number(m[1])) : undefined
-    const finding = m ? slot?.stage.findings?.[Number(m[2])] : undefined
-    if (!slot || !finding) return
+    const at = findingDocs.byId.has(detailId) ? findingAt(detailId) : null
+    if (!at || session.sourceCards?.[detailId] || cardInflight.current.has(at.finding) || cardTried.current.has(at.finding)) return
     const id = detailId
-    cardInflight.current.add(id)
+    const { stage, finding } = at
+    cardInflight.current.add(finding)
     setCardLoadingId(id)
     void api
-      .sourceCard({ finding, stage: slot.stage, summary: session.summary })
+      .sourceCard({ finding, stage, summary: session.summary })
       .then((r) => {
-        if (!r.degraded && r.markdown.trim()) {
+        if (!r.degraded && r.markdown.trim() && findingAt(id)?.finding === finding) {
           dispatch({ type: "patch", patch: { sourceCards: { ...(sessionRef.current.sourceCards ?? {}), [id]: r.markdown } } })
         }
       })
@@ -543,8 +561,8 @@ export default function App() {
         /* 폴백 — 사실 본문이 그대로 남는다. 오류 문구는 띄우지 않는다 */
       })
       .finally(() => {
-        cardInflight.current.delete(id)
-        cardTried.current.add(id)
+        cardInflight.current.delete(finding)
+        cardTried.current.add(finding)
         setCardLoadingId((cur) => (cur === id ? null : cur))
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 문서를 열 때 한 번. 세션 갱신으로 다시 돌면 안 된다
@@ -570,7 +588,10 @@ export default function App() {
    */
   const prefillRun = useRef("")
   useEffect(() => {
-    if (session.phase !== "ready") return
+    if (session.phase !== "ready") {
+      prefillRun.current = "" // 같은 패스를 다시 조사해도 끝나면 한 번 채운다
+      return
+    }
     const ids = session.stages
       .filter((x) => x.status === "done")
       .flatMap((x) => (x.stage.findings ?? []).map((_, i) => `stage-${x.stage.no}-finding-${i}`))
@@ -579,24 +600,24 @@ export default function App() {
     if (prefillRun.current === key) return
     prefillRun.current = key
 
-    const queue = ids.filter((id) => !sessionRef.current.sourceCards?.[id] && !cardInflight.current.has(id))
+    const queue = ids.filter((id) => !sessionRef.current.sourceCards?.[id])
+    if (!queue.length) return
     let filled = 0
     const one = async (id: string) => {
-      const m = /^stage-(\d+)-finding-(\d+)$/.exec(id)
-      const slot = m ? sessionRef.current.stages.find((x) => x.stage.no === Number(m[1])) : undefined
-      const finding = m ? slot?.stage.findings?.[Number(m[2])] : undefined
-      if (!slot || !finding || cardInflight.current.has(id) || sessionRef.current.sourceCards?.[id]) return
-      cardInflight.current.add(id)
+      const at = findingAt(id)
+      if (!at || cardInflight.current.has(at.finding) || sessionRef.current.sourceCards?.[id]) return
+      const { stage, finding } = at
+      cardInflight.current.add(finding)
       try {
-        const r = await api.sourceCard({ finding, stage: slot.stage, summary: sessionRef.current.summary })
-        if (!r.degraded && r.markdown.trim()) {
+        const r = await api.sourceCard({ finding, stage, summary: sessionRef.current.summary })
+        if (!r.degraded && r.markdown.trim() && findingAt(id)?.finding === finding) {
           filled += 1
           dispatch({ type: "patch", patch: { sourceCards: { ...(sessionRef.current.sourceCards ?? {}), [id]: r.markdown } } })
         }
       } catch {
         /* 선채움 실패는 조용히 넘긴다 — 열 때 채우는 경로가 그대로 남아 있다 */
       } finally {
-        cardInflight.current.delete(id)
+        cardInflight.current.delete(finding)
       }
     }
     const worker = async () => {
@@ -822,15 +843,17 @@ export default function App() {
       const own = ((last?.kind === "chat" || last?.kind === "node-explain") && last.suggestions) || []
       // 데모는 답할 수 있는 질문만 세운다 — 예전에 저장한 패스에는 녹화가 낸 질문(답이 없다)이 남아 있을 수 있다.
       const followups = DEMO ? own.filter(answerable) : own
-      return withDirectInput(followups.some((f) => f !== DOWNLOAD_LABEL) ? followups : DEFAULT_FOLLOWUPS)
+      const chips = followups.some((f) => f !== DOWNLOAD_LABEL) ? followups : DEFAULT_FOLLOWUPS
+      // 좁은 화면에서는 마인드맵이 다른 칸에 있다 — 아직 안 열어 봤으면 가는 길을 앞에 세운다(2026-12-26).
+      return withDirectInput(narrow && !mapSeen ? [MAP_LABEL, ...chips] : chips)
     }
     if (session.phase === "interview") {
       // 서버가 붙여 보내지만, 옛 저장 세션(로컬 grill 이전)의 칩에는 없을 수 있어 여기서도 보장한다.
       if (session.pending?.exampleButtons.length) return withDirectInput(interviewChoices.map((c) => c.label))
-      if (session.messages.length === 0) return withDirectInput(DEMO ? demoStarters : EXAMPLE_STARTERS)
+      if (!DEMO && session.messages.length === 0) return withDirectInput(EXAMPLE_STARTERS)
     }
     return undefined
-  }, [session.busy, session.phase, session.pending, session.messages, session.planningAttempt, interviewChoices, demoStarters, demoBundleId])
+  }, [session.busy, session.phase, session.pending, session.messages, session.planningAttempt, interviewChoices, demoBundleId, narrow, mapSeen])
 
   /* 데모 빌드(M18 · 사용자 지시 2026-09-20): **녹화가 밟은 갈래만 눌린다.**
      나머지 칩은 보이되 회색으로 죽인다 — 누르면 같은 응답이 나와 묻는 말과 답이 어긋나기 때문이다.
@@ -838,23 +861,13 @@ export default function App() {
      조사가 끝난 뒤의 칩은 위에서 이미 답할 수 있는 것만 골랐다. */
   const disabledSuggestions = useMemo(() => {
     if (!DEMO || !suggestions?.length || session.phase === "ready") return undefined
-    const selfHandled = new Set([APPROVE_LABEL, "조사 다시 시작", ...demoStarters])
+    const selfHandled = new Set([APPROVE_LABEL, "조사 다시 시작"])
     const allowed = new Set(allowedChoices())
     return suggestions.filter((s) => !selfHandled.has(s) && !allowed.has(s))
-  }, [suggestions, demoStarters, session.messages, session.phase, demoBundleId])
+  }, [suggestions, session.messages, session.phase, demoBundleId])
 
   const handleSend = (text: string) => {
     setDraft("")
-    /* 데모 빌드(M18): 첫 발화가 시나리오 선택이다 — 카드 라벨이 곧 녹화의 첫 답이라 이것으로 갈린다.
-       고른 뒤에야 재생기가 어느 녹화를 틀지 알 수 있으므로, 고르고 나서 흐름에 넘긴다. */
-    if (DEMO && session.messages.length === 0) {
-      void selectScenarioByOpening(text).then((ok) => {
-        if (!ok) return
-        setDemoBundleId(activeScenario()?.id ?? null)
-        void flow.sendAnswer(text)
-      })
-      return
-    }
     // 첫 번째 입구 — 조사가 끝났으면 로드맵 대화다(4차 step-6, H6).
     if (session.phase === "ready") {
       void flow.askRoadmap(text)
@@ -871,18 +884,12 @@ export default function App() {
 
   const handleSuggestion = (s: string) => {
     if (s === DIRECT_INPUT_LABEL) return // 부품이 입력창 포커스로 처리한다 — 답으로 보내지 않는다
-    /* 데모 빌드(M18): 첫 화면의 칩이 곧 시나리오 선택이다. 입력창 경로(`handleSend`)와 **같은 처리가
-       여기에도 있어야 한다** — 칩은 이 함수로 들어오므로, 없으면 재생기가 어느 녹화인지 모른 채 불린다. */
-    if (DEMO && session.messages.length === 0) {
-      void selectScenarioByOpening(s).then((ok) => {
-        if (!ok) return
-        setDemoBundleId(activeScenario()?.id ?? null)
-        void flow.sendAnswer(s)
-      })
-      return
-    }
     // 두 번째 입구 — ready 의 칩은 인터뷰 답이 아니라 로드맵 질문이다(4차 step-6, 검증자 지적 ③). 「내려받기」 칩은 보내지 않는다.
     if (session.phase === "ready") {
+      if (s === MAP_LABEL) {
+        showNarrowTab("right")
+        return
+      }
       if (s === DOWNLOAD_LABEL) {
         void openPathPreview() // 머리글의 PATH.md 와 같은 창 — 내용을 보고 나서 받는다
         return
@@ -925,7 +932,9 @@ export default function App() {
    */
   const [pathOpen, setPathOpen] = useState(false)
   const [pathText, setPathText] = useState<string | null>(null)
+  const pathTurn = useRef(0)
   const openPathPreview = async () => {
+    const turn = ++pathTurn.current
     setPathOpen(true)
     const existing = session.exportState.roadmapMarkdown
     if (existing) {
@@ -934,7 +943,7 @@ export default function App() {
     }
     setPathText(null) // 만드는 중 — 모달이 그 사실을 말한다
     const r = await flow.buildRoadmap()
-    setPathText(r ? tidyPath(r.handoffMarkdown) : "")
+    if (turn === pathTurn.current) setPathText(r ? tidyPath(r.handoffMarkdown) : "")
   }
   const handleRoadmapDownload = () => {
     if (pathText) downloadText("PATH.md", pathText)
@@ -966,7 +975,7 @@ export default function App() {
   }
   // 보관 시점 ① — 조사가 끝나 ready 가 되는 순간(새로고침으로 다시 ready 가 돼도 같은 id 로 덮어쓴다)
   useEffect(() => {
-    if (session.phase === "ready" && session.bigPicture) archiveCurrent()
+    if (!DEMO && session.phase === "ready" && session.bigPicture) archiveCurrent()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- phase 가 ready 로 바뀔 때 한 번. 대화·카드 갱신마다 목록 전체를 다시 쓰지 않는다(용량)
   }, [session.phase])
   const openRoadmapList = () => {
@@ -1017,6 +1026,14 @@ export default function App() {
    * 지우는 동작이라 되돌릴 수 없다 — 지금 패스는 보관되지만 화면은 비워진다.
    */
   const [newAskOpen, setNewAskOpen] = useState(false)
+  /** 화면을 비운다. 조사하던 것이 있으면 그 답은 버린다. */
+  const clearPath = () => {
+    pendingIdRef.current = null
+    flow.invalidateResearch()
+    reset()
+    setDraft("")
+    setDetailId(null)
+  }
   const askNewRoadmap = () => {
     if (quota.exhausted) {
       setQuotaNotice(true)
@@ -1031,13 +1048,45 @@ export default function App() {
       return
     }
     archiveCurrent() // 보관 시점 ② — 지우기 전에
-    pendingIdRef.current = null
-    flow.invalidateResearch()
-    reset()
-    setDraft("")
-    setDetailId(null)
+    clearPath()
     setNarrowTab("center")
   }
+
+  // ── 데모: 예시 열기와 처음부터 해 보기 (2026-12-26 사용자 선택 「완성된 패스부터」) ──────────
+  const started = session.messages.length > 0
+  /** 패스 하나가 사는 동안 바뀌지 않는 이름 — 첫 말풍선의 id */
+  const pathKey = session.messages[0]?.id ?? "none"
+  /** 예시의 완성된 패스를 연다. 좁은 화면에서 보던 칸은 그대로 둔다. */
+  const openExample = async (id: string) => {
+    const opened = await selectScenario(id).catch(() => null)
+    if (opened === false) return // 기다리는 사이 다른 예시를 눌렀다
+    const done = opened ? finishedSession() : null
+    setDemoFailed(!done)
+    if (!done) return
+    clearPath()
+    setDemoBundleId(id)
+    dispatch({ type: "restore", session: done })
+  }
+  /** 지금 예시를 처음 적은 말부터 다시 해 본다 — 인터뷰와 조사를 녹화대로 끝까지 지난다. */
+  const replayExample = () => {
+    const opening = activeScenario()?.opening
+    if (!opening) return
+    rewind()
+    flushSync(clearPath) // 빈 세션이 선 다음에 보내야 인터뷰의 첫 답으로 들어간다
+    setNarrowTab("center")
+    void flow.sendAnswer(opening)
+  }
+  useEffect(() => {
+    if (!DEMO) return
+    void loadScenarios()
+      .then(async (list) => {
+        setDemoScenarios(list)
+        await openExample(list[0].id)
+        for (const s of list) void loadRecording(s.id).catch(() => {}) // 나머지도 받아 두면 누르는 즉시 바뀐다
+      })
+      .catch(() => setDemoFailed(true))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 들어온 순간 한 번
+  }, [])
 
   // 좌 패널 자식 행 — 자료 문서(노트)·할 일·역할 나눔 노트(step-16)와 소주제 폴더(문서 없음)를 재귀로(4차 보강 step-14).
   // 할 일·역할 나눔 노트는 `findingDocs` 에 들지 않으므로 인용 역추적·카드 채움이 닿지 않는다(사실만 보인다).
@@ -1051,7 +1100,8 @@ export default function App() {
           title: c.title,
           subtitle: c.subtitle,
           url: c.url,
-          guide: { summary: c.subtitle === stageDoc.title ? stageDoc.title : `${c.subtitle} · ${stageDoc.title}`, keywords: [] },
+          // 단계 요약은 본문이 단계 제목으로 시작한다 — 「자료 정보」 상자까지 서면 같은 제목이 위아래로 두 번 나온다.
+          guide: c.kind === "summary" ? undefined : { summary: c.subtitle === stageDoc.title ? stageDoc.title : `${c.subtitle} · ${stageDoc.title}`, keywords: [] },
           body: <SourceBody doc={c} card={session.sourceCards?.[c.id]} loading={cardLoadingId === c.id} />,
         }
 
@@ -1090,18 +1140,15 @@ export default function App() {
           {saveNotice && (
             <span data-roadmap-save-notice className="rounded-full border border-border px-3 py-1 text-sm text-destructive">{saveNotice}</span>
           )}
-          {/* 횟수는 서비스였을 때 세던 것이다 — 녹화를 재생하는 데모에는 세울 것이 없다. */}
-          {!DEMO && (
-            <span
-              data-quota-badge
-              title={quota.unlimited
-                ? "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 횟수 제한은 없습니다."
-                : "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 이 브라우저에서 2번까지 해 보실 수 있어요."}
-              className={`rounded-full border border-border px-3 py-1 text-sm text-muted-foreground${quota.unlimited ? " max-md:hidden" : ""}`}
-            >
-              {quota.unlimited ? "횟수 제한 없음" : `남은 횟수 ${quota.remaining}회`}
-            </span>
-          )}
+          <span
+            data-quota-badge
+            title={quota.unlimited
+              ? "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 횟수 제한은 없습니다."
+              : "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 이 브라우저에서 2번까지 해 보실 수 있어요."}
+            className={`rounded-full border border-border px-3 py-1 text-sm text-muted-foreground${quota.unlimited ? " max-md:hidden" : ""}`}
+          >
+            {quota.unlimited ? "횟수 제한 없음" : `남은 횟수 ${quota.remaining}회`}
+          </span>
         </>
       }
     />
@@ -1224,7 +1271,7 @@ export default function App() {
         ) : (
           // 화면 글꼴을 물려받게 한다 — 비워 두면 `pre` 의 고정폭 글꼴로 가고, 거기에 한글이 없어 글자마다 다른 글꼴로 섰다(Windows 실측).
           <pre data-path-body className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-keep rounded-lg bg-muted px-3 py-2 text-sm leading-6 [font-family:inherit]">
-            {pathText}
+            {withoutEscapes(pathText)}
           </pre>
         )}
         <div className="mt-1 flex justify-end gap-2">
@@ -1266,26 +1313,43 @@ export default function App() {
     {newAskDialog}
     {pathDialog}
     <NotebookWorkspaceShell
-      topbar={topbar}
+      topbar={DEMO ? (
+        <DemoTopbar
+          title={title}
+          narrow={narrow}
+          examples={demoScenarios}
+          activeId={demoBundleId}
+          onPick={(id) => void openExample(id)}
+          replaying={started && session.phase !== "ready"}
+          ready={canExport && !session.exportState.busy}
+          onReplay={replayExample}
+          onFinish={() => { if (demoBundleId) void openExample(demoBundleId) }}
+          onPath={() => void openPathPreview()}
+        />
+      ) : topbar}
+      strip={DEMO && narrow ? <DemoExamples row examples={demoScenarios} activeId={demoBundleId} onPick={(id) => void openExample(id)} /> : undefined}
+      // 첫 예시가 도착하기 전에는 칸만 세운다 — 빈 상태의 안내가 스쳐 지나가지 않는다
+      className={DEMO && !started && !demoFailed ? "[&_[data-shell-col]>*]:invisible" : undefined}
       ratios={SHELL_RATIOS}
       leftCollapsed={leftCollapsed && !narrow}
       rightCollapsed={rightCollapsed && !narrow}
       narrowTab={narrowTab}
-      onNarrowTabChange={setNarrowTab}
+      onNarrowTabChange={showNarrowTab}
       narrowLabels={["조사 결과", "대화", "마인드맵"]}
       onLeftCollapsedChange={setLeftCollapsed}
       onRightCollapsedChange={setRightCollapsed}
       left={
         <GroundedSourcePanel
+          key={`sources-${pathKey}`} // 패스가 바뀌면 목록을 처음부터 보인다
           // 고른 것만 대화에 넣는 기능이 없다 — 체크는 조작할 수 있다는 거짓 약속이라 끈다(사용자 지시 2026-09-13).
           selectable={false}
           sources={sources.map((d) => d.id === "planning-sources" ? toGroundedSource(d, d) : ({
             id: d.id,
             // 단계 = **폴더**(4차 보강 3 step-24, 사용자 H21). 행 클릭은 접기/펼치기, 문서는 폴더 안 첫 파일 「단계 요약」이 갖는다.
             kind: "folder" as const,
-            // 아직 쓰이는 중인 폴더라는 사실은 목록에서 보여야 한다(§2-5) — 그때만 꼬리표가 붙는다.
-            title: d.status === "done" ? d.title : d.status === "failed" ? `${d.title} · 자료를 못 찾았습니다` : `${d.title} · 조사 중…`,
-            // 부제는 마인드맵과 같은 2색 어휘(step-22) — 「가져다 쓸 것 n · 직접 만들 것 m」. 조사 중이면 지금 몇 번째 검색인지(§2-5).
+            title: d.title,
+            // 부제는 마인드맵과 같은 2색 어휘(step-22) — 「가져다 쓸 것 n · 직접 만들 것 m」. 아직 쓰이는 중인 폴더라는 사실도
+            // 목록에서 보여야 하므로 조사 중이면 지금 몇 번째 검색인지(§2-5), 못 찾았으면 그 말이 여기 선다.
             subtitle:
               d.status === "done"
                 ? d.subtitle
@@ -1330,6 +1394,7 @@ export default function App() {
           composerPlaceholder={DEMO ? "데모입니다. 위 버튼으로 체험해보세요!" : "시작하려는 일을 한 문단으로 적어 주세요"}
           composerLocked={DEMO}
           disabledSuggestions={disabledSuggestions}
+          suggestionLayout={session.phase !== "ready" ? "stack" : narrow ? "scroll" : "wrap"}
           renderCitation={(citation) => { const d = resolveCitation(citation); return <CitationBadge citation={citation} doc={d} cardText={d ? session.sourceCards?.[d.id] : undefined} onOpen={openSourceDoc} /> }}
           // 「얘와 나누는 대화」로 읽히게 — 연속한 답변 구간의 **마지막 줄 아래**에 붙고(부품이 판단한다),
           // 생각 중에는 스피너 자리에 「지금 하는 일」과 함께 선다. 28px(3차 step-4 — 22px 는 작다는 피드백 A3).
@@ -1364,8 +1429,8 @@ export default function App() {
           // lucide 손 아이콘은 얇은 선이라 랜딩에서 넘어오면 그림체가 끊겼고(2026-09-15 사용자 지적),
           // 인사보다 「만든다」가 이 질문의 뜻이라 공구 상자로 갈았다(같은 날 사용자 제안).
           emptyIcon={<img src="/app-toolbox.png" alt="" aria-hidden className="h-16 w-auto" />}
-          emptyTitle="무엇을 시작하려 하세요?"
-          emptyHint="그 길을 먼저 걸었던 사람들의 발자취를 살펴보세요. 간단한 인터뷰 후 말씀하신 것을 정리합니다."
+          emptyTitle={demoFailed ? "예시를 불러오지 못했습니다" : "무엇을 시작하려 하세요?"}
+          emptyHint={demoFailed ? "인터넷 연결을 확인한 뒤 새로 고침해 주세요." : "그 길을 먼저 걸었던 사람들의 발자취를 살펴보세요. 간단한 인터뷰 후 말씀하신 것을 정리합니다."}
           scopeLabel={doneCount ? `소스 ${doneCount}개` : undefined}
           onSaveNote={undefined}
           className="h-full max-w-none rounded-none border-0"
@@ -1373,13 +1438,14 @@ export default function App() {
       }
       right={
         <MindmapPanel
+          key={`map-${pathKey}`} // 패스가 바뀌면 지도를 새로 맞춘다
           root={root}
           // fan(세로) — 뿌리 왼쪽, 단계가 아래로 쌓이고 항목이 오른쪽으로 갈라진다(4차 step-4, 사용자 확정 H4 「세로 버전」).
           // roadmap 은 전부 펼치면 잎 45개가 한 줄에 누워 fit 배율이 0.25 까지 떨어졌다(4차 step-0 기준선). 토글은 두지 않는다.
           layout="fan"
           legend={<MindmapLegend pending={session.stages.some((s) => s.status === "pending" || s.status === "running")} />}
           mapTitle={root ? title : undefined}
-          onMapTitleChange={setMapTitle}
+          onMapTitleChange={DEMO ? undefined : setMapTitle}
           expandedIds={session.expandedIds}
           onExpandedChange={(ids) => dispatch({ type: "patch", patch: { expandedIds: ids } })}
           selectedId={session.selectedId}
@@ -1405,17 +1471,24 @@ export default function App() {
           // ⚠ 「창을 닫아도 진행은 계속돼요」는 **Hermes 경로에서만 참이다** — 그 경로는 게이트웨이가
           //    run 을 들고 돌지만, 4함수 경로는 이 창의 자바스크립트가 호출을 이어 간다.
           <span>
-            {`${doneCount}/${session.stages.length} 단계 조사 중입니다. ` +
-              (DEMO
-                ? "녹화한 조사를 빠르게 보여 드립니다."
-                : session.researchPath === "hermes"
-                  ? "보통 3~5분 걸립니다. 창을 닫아도 계속 진행됩니다."
-                  : "보통 3~5분 걸립니다. 끝날 때까지 이 창을 열어 두세요.")}
+            {`${doneCount}/${session.stages.length} 단계 조사 중입니다.`}
+            {DEMO ? (
+              // 좁은 화면에서는 두 문장이 한 줄에 못 선다
+              <span className="max-md:hidden"> 녹화한 조사를 빠르게 보여 드립니다.</span>
+            ) : session.researchPath === "hermes" ? (
+              " 보통 3~5분 걸립니다. 창을 닫아도 계속 진행됩니다."
+            ) : (
+              " 보통 3~5분 걸립니다. 끝날 때까지 이 창을 열어 두세요."
+            )}
           </span>
         ) : session.reinforcing ? (
           // 2파 보강 (6차 하이브리드 ⓐ) — 답은 이미 다 차 있다. 그래서 「조사 중」이 아니라 「더 찾는 중」이라고 말한다.
           // 이 줄이 없으면 완료 뒤에 흐르는 Hermes 활동 줄이 까닭 없이 움직이는 것으로 보인다.
           <span>자료가 얇은 단계를 더 찾아보는 중입니다 — 지금 결과는 그대로 쓰셔도 됩니다.</span>
+        ) : demoFailed && started ? (
+          <span className="text-destructive">예시를 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.</span>
+        ) : DEMO ? (
+          <span>실제로 돌린 조사를 녹화한 데모입니다.</span>
         ) : null}
         <a href="https://askewly.com/" className="ml-4 hover:text-foreground hover:underline">← Askewly</a>
         </>

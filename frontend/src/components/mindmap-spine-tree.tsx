@@ -28,6 +28,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -184,6 +185,7 @@ export function selectedFill(depth: number): string {
 }
 
 // ── 레이아웃 산출 형 ────────────────────────────────────────────────────────────
+type Box = { x: number; y: number; w: number; h: number }
 export type PlacedNode = {
   node: MindmapNode
   depth: number
@@ -493,6 +495,7 @@ export function MindmapSpineTree({
   const [focusedId, setFocusedId] = useState<string>(fanRoot.id)
   const viewportRef = useRef<HTMLDivElement>(null)
   const controlsRef = useRef<HTMLDivElement>(null)
+  const legendRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{ id: number; sx: number; sy: number; px: number; py: number } | null>(null)
   const rafRef = useRef<number | null>(null)
@@ -500,12 +503,18 @@ export function MindmapSpineTree({
   const everyNode = useMemo(() => allNodes(fanRoot), [fanRoot])
 
   // 라벨 폭 실측 — 숨은 span 의 rect (CJK·폰트 로딩 정합)
+  // 화면이 열리자마자 서는 지도는 웹 글꼴보다 먼저 그려진다. 글꼴이 도착하면 그 폭으로 다시 잰다(2026-12-26).
   useLayoutEffect(() => {
     const host = measureRef.current
     if (!host) return
-    const next = new Map<string, number>()
-    for (const el of host.querySelectorAll<HTMLElement>("[data-measure]")) next.set(el.dataset.measure!, Math.ceil(el.getBoundingClientRect().width))
-    setWidths(next)
+    const measure = () => {
+      const next = new Map<string, number>()
+      for (const el of host.querySelectorAll<HTMLElement>("[data-measure]")) next.set(el.dataset.measure!, Math.ceil(el.getBoundingClientRect().width))
+      setWidths((cur) => (cur.size === next.size && [...next].every(([id, w]) => cur.get(id) === w) ? cur : next))
+    }
+    measure()
+    document.fonts?.addEventListener("loadingdone", measure)
+    return () => document.fonts?.removeEventListener("loadingdone", measure)
   }, [everyNode])
   const measured = widths.size > 0
 
@@ -560,9 +569,12 @@ export function MindmapSpineTree({
 
   // 카메라 — 주목 대상(누른 노드 + 드러난 자식, 또는 단계 줄)을 뷰포트에 담는다. `most` 배율에서 시작해, 안 들어가면
   // 라벨이 MIN_LABEL_PX 로 보이는 데까지만 줄인다. 그래도 넘치면 `keep` 쪽 끝을 맞춘다(펼칠 때는 새로 나온 오른쪽).
+  // 넘치지 않으면 가운데에 두되, `hidden`(내용 좌표) 왼쪽은 화면 밖에 남긴다.
+  // 위아래로는 나무 전체(`tree`)가 들어가면 전체를 담고, 넘치면 주목 대상을 가운데에 두되 나무의 끝과 화면 사이가 비지 않게 한다.
   // 우하단 조작 스택에 걸리면 스택 위쪽에, 거기 높이가 모자라면 스택 왼쪽에 담는다. 노드 이동과 같은 프레임에 시작해 같은 시간에 끝난다(동시).
+  // 좁은 지도에서는 스택이 바닥에 한 줄로 눕고 그 위에 범례가 선다 — 그때는 언제나 범례 위쪽이다.
   const frame = useCallback(
-    (box: { x: number; y: number; w: number; h: number }, most: number, moving: boolean, keep: "left" | "right", least = MIN_LABEL_PX / LABEL_PX) => {
+    (box: Box, tree: Box, { most, moving, keep, least = MIN_LABEL_PX / LABEL_PX, hidden = -Infinity }: { most: number; moving: boolean; keep: "left" | "right"; least?: number; hidden?: number }) => {
       const vp = viewportRef.current
       if (!vp) return
       const { width: vw, height: vh } = vp.getBoundingClientRect()
@@ -572,38 +584,59 @@ export function MindmapSpineTree({
       let h = vh
       let z = zoomFor(w, h)
       // 조작 단추를 숨긴 자리(소개 화면)에서는 피할 것이 없다 — 숨은 상자는 자리가 0 으로 나와 지도가 0.25 배로 줄었다(2026-12-26).
-      if (stack?.offsetParent && h / 2 + (box.h * z) / 2 > stack.offsetTop && w / 2 + (box.w * z) / 2 > stack.offsetLeft) {
-        if (box.h * least <= stack.offsetTop - FIT_PADDING) h = stack.offsetTop
-        else w = stack.offsetLeft
+      if (stack?.offsetParent) {
+        const lying = rowTop(stack, legendRef.current)
+        const floor = lying ?? stack.offsetTop
+        const above = floor - FIT_PADDING
+        const covered = h / 2 + (box.h * z) / 2 > floor && (lying !== undefined || w / 2 + (box.w * z) / 2 > stack.offsetLeft)
+        // 단추 줄 위에 그대로 들어가면 가리지 않아도 그 위에 둔다 — 지도마다 서는 높이가 달라지지 않는다.
+        if (box.h * z <= above || (covered && box.h * least <= above)) h = floor
+        else if (covered && lying === undefined) w = stack.offsetLeft
         z = zoomFor(w, h)
       }
       const edge = FIT_PADDING / 2
       const spills = box.w * z > w - edge
-      const x = !spills ? w / 2 - (box.x + box.w / 2) * z : keep === "left" ? edge - box.x * z : w - edge - (box.x + box.w) * z
+      const centered = Math.min(w / 2 - (box.x + box.w / 2) * z, -hidden * z)
+      const x = !spills ? centered : keep === "left" ? edge - box.x * z : w - edge - (box.x + box.w) * z
+      const top = edge - tree.y * z
+      const bottom = h - edge - (tree.y + tree.h) * z
+      const y = bottom >= top ? (top + bottom) / 2 : clamp(h / 2 - (box.y + box.h / 2) * z, bottom, top)
       setCameraMoving(moving && animate)
       setZoom(z)
-      setPan({ x, y: h / 2 - (box.y + box.h / 2) * z })
+      setPan({ x, y })
+      return { z, x, y }
     },
     [animate],
   )
   const fittedOnce = useRef(false)
+  /** 처음 모습으로 맞춘 자리 — 카메라가 아직 여기 있으면 아무도 손대지 않은 것이다. */
+  const openedAt = useRef<{ z: number; x: number; y: number } | null | undefined>(null)
+  const framedWidths = useRef(widths)
   useLayoutEffect(() => {
     if (!measured) return
+    const remeasured = framedWidths.current !== widths
+    framedWidths.current = widths
     const vp = viewportRef.current
     if (!vp) return
     const stages = lay.nodes.filter((n) => n.parentId === fanRoot.id)
-    const boxOf = (nodes: PlacedNode[]) => {
+    // 단계 줄은 아직 자식이 없어도 펼침 원의 자리를 비워 둔다 — 조사가 끝나 원이 서면 조작 단추에 가렸다.
+    const boxOf = (nodes: PlacedNode[]): Box => {
       const x = Math.min(...nodes.map((n) => n.x))
       const y = Math.min(...nodes.map((n) => n.y))
-      return { x, y, w: Math.max(...nodes.map((n) => n.x + n.w + (n.hasChildren ? AFF_SPAN : 0))) - x, h: Math.max(...nodes.map((n) => n.y)) + NODE_H - y }
+      return { x, y, w: Math.max(...nodes.map((n) => n.x + n.w + (n.hasChildren || n.parentId === fanRoot.id ? AFF_SPAN : 0))) - x, h: Math.max(...nodes.map((n) => n.y)) + NODE_H - y }
     }
+    const tree = boxOf(lay.nodes)
     /** 처음 모습 — 전체 맞춤(≤1×). fan 에서 그러면 글자가 6px 까지 작아지는 자리(휴대폰, 세 칸 가운데 오른쪽 칸)에서는 단계 줄만 읽히게 담는다. */
     const overview = (moving: boolean) => {
       const { width: vw, height: vh } = vp.getBoundingClientRect()
       const whole = { x: 0, y: 0, w: lay.width + AFF_SPAN, h: lay.height + AFF_SPAN }
       const z = Math.min((vw - 2 * FIT_PADDING) / whole.w, (vh - 2 * FIT_PADDING) / whole.h)
-      if (layout === "fan" && stages.length && z * LABEL_PX < MIN_LABEL_PX) frame(boxOf(stages), READABLE_ZOOM, moving, "left")
-      else frame(whole, layout === "fan" ? READABLE_ZOOM : clamp(z, ZOOM_MIN, READABLE_ZOOM), moving, "left", ZOOM_MIN)
+      const onlyStages = layout === "fan" && stages.length > 0 && z * LABEL_PX < MIN_LABEL_PX
+      // 단계 줄만 담을 때 뿌리는 화면 왼쪽 밖에 둔다 — 줄이 좁은 지도에서 뿌리 끝이 반쯤 걸려 보였다.
+      const rootEnd = onlyStages ? boxOf(lay.nodes.filter((n) => n.node.id === fanRoot.id)).w : undefined
+      openedAt.current = onlyStages
+        ? frame(boxOf(stages), tree, { most: READABLE_ZOOM, moving, keep: "left", hidden: rootEnd })
+        : frame(whole, whole, { most: layout === "fan" ? READABLE_ZOOM : clamp(z, ZOOM_MIN, READABLE_ZOOM), moving, keep: "left", least: ZOOM_MIN })
     }
     if (!fittedOnce.current) {
       fittedOnce.current = true
@@ -611,7 +644,12 @@ export function MindmapSpineTree({
       return
     }
     const focus = focusRef.current
-    if (!focus) return
+    if (!focus) {
+      // 칸 너비가 달라졌으면 처음 모습을 다시 맞춘다. 사람이 카메라를 움직인 뒤에는 그대로 둔다.
+      const at = openedAt.current
+      if (remeasured && at && at.z === zoom && at.x === pan.x && at.y === pan.y) overview(true)
+      return
+    }
     focusRef.current = null
     // 다 접어 단계 줄만 남았으면 처음 모습으로 돌아간다.
     if (lay.nodes.length <= stages.length + 1) {
@@ -623,8 +661,8 @@ export function MindmapSpineTree({
     if (!p) return
     // 주목 상자 = 노드 + (펼쳤으면) 직계 자식 줄
     const kids = p.expanded ? lay.nodes.filter((n) => n.parentId === p.node.id) : []
-    frame(boxOf([p, ...kids]), Math.max(zoom, READABLE_ZOOM), true, "right")
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- zoom 은 읽기만 한다(줌 변경이 카메라를 다시 움직이면 안 된다)
+    frame(boxOf([p, ...kids]), tree, { most: Math.max(zoom, READABLE_ZOOM), moving: true, keep: "right" })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- zoom·pan 은 읽기만 한다(줌 변경이 카메라를 다시 움직이면 안 된다)
   }, [lay, measured, frame, placedById, layout])
 
   // 줌 — 커서(또는 뷰포트 중심) 고정점. 버튼은 정수 레벨로 스냅한다(level 2 = 정확히 2×).
@@ -685,7 +723,23 @@ export function MindmapSpineTree({
   //   트리 노드(roadmap): ↓ 펼침/첫 자식 · ↑ 접힘/부모 · ←→ 가시 순서 · (fan): → 펼침 · ← 접힘 · ↑↓ 가시 순서
   const focusNode = (id: string) => {
     setFocusedId(id)
-    viewportRef.current?.querySelector<HTMLElement>(`[data-mindmap-node="${CSS.escape(id)}"]`)?.focus()
+    viewportRef.current?.querySelector<HTMLElement>(`[data-mindmap-node="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
+  }
+  // 자판으로 옮긴 노드가 화면 밖이면 카메라가 따라간다. 브라우저에 맡기면 지도 창이 통째로 스크롤돼 조작 단추까지 밀려 나갔다(2026-12-26).
+  const reveal = (id: string) => {
+    const p = placedById.get(id)
+    const vp = viewportRef.current
+    if (!p || !vp) return
+    const { width, height: whole } = vp.getBoundingClientRect()
+    const height = (controlsRef.current && rowTop(controlsRef.current, legendRef.current)) ?? whole
+    const edge = FIT_PADDING / 2
+    const nudge = (start: number, size: number, room: number) =>
+      start < edge ? edge - start : Math.min(0, Math.max(room - edge - size - start, edge - start))
+    const dx = nudge(p.x * zoom + pan.x, p.w * zoom, width)
+    const dy = nudge(p.y * zoom + pan.y, NODE_H * zoom, height)
+    if (!dx && !dy) return
+    setCameraMoving(animate)
+    setPan({ x: pan.x + dx, y: pan.y + dy })
   }
   // 노드 본체 클릭 · Enter/Space 의 뜻 — 모드로 갈린다. 어포던스 원·방향키는 모드와 무관하게 토글이다.
   const activate = (p: PlacedNode) => {
@@ -778,7 +832,7 @@ export function MindmapSpineTree({
   ].sort((a, b) => (edgeKey(a.e) < edgeKey(b.e) ? -1 : edgeKey(a.e) > edgeKey(b.e) ? 1 : 0))
 
   return (
-    <div className={cn("relative h-full w-full min-h-[320px] overflow-hidden rounded-xl border border-border bg-background", className)}>
+    <div className={cn("@container relative h-full w-full min-h-[320px] overflow-clip rounded-xl border border-border bg-background", className)}>
       {/* 라벨 폭 측정판 — `invisible` 이 숨김을 맡고 오프스크린은 레이아웃 간섭만 막는다.
           ⚠ `-left-[9999px]` 만으로는 못 숨긴다: 측정 행은 노드 수만큼 옆으로 길어져
           총폭이 9999 를 넘으면 꼬리가 캔버스 안으로 들어온다(소비자 실측 23,846px).
@@ -809,6 +863,10 @@ export function MindmapSpineTree({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onKeyDown={onKeyDown}
+        onFocus={(e) => {
+          const id = (e.target as HTMLElement).dataset.mindmapNode
+          if (id && e.target.matches(":focus-visible")) reveal(id)
+        }}
       >
         {/* 2겹 — 뷰포트 변환은 여기 한 번뿐이다. 토글 카메라일 때만 전이한다(드래그·휠·버튼은 즉시). */}
         <div
@@ -935,26 +993,28 @@ export function MindmapSpineTree({
       </div>
 
       {/* 우하단 조작 스택 — 캔버스 조작만 (M116-010). 형태는 원본 관측(2026-09-13): 무대색 원(전부 펼침/접기) · 세로 pill 안에
-          +/− 두 칸(가운데 구분선) · 원(다운로드). 테두리 0, 옅은 그림자. */}
+          +/− 두 칸(가운데 구분선) · 원(다운로드). 테두리 0, 옅은 그림자.
+          지도 폭이 400 이하(휴대폰·좁은 칸)면 바닥에 한 줄로 눕는다 — 세로 217 이 단계 줄의 펼침 원을 가렸다(2026-12-26). */}
       {legendSlot != null && (
         <div
+          ref={legendRef}
           data-mindmap-legend-slot
-          className="pointer-events-none absolute bottom-4 flex justify-end"
-          // 조작 스택(원 48, 우측 16) 왼쪽에 붙고, 좁은 패널에서는 남은 폭 안에서 줄을 바꾼다 — 스택을 가리지 않는다.
-          style={{ right: 16 + CONTROL_PX + CONTROL_GAP, maxWidth: `calc(100% - ${16 + CONTROL_PX + CONTROL_GAP + 16}px)` }}
+          // 조작 스택(원 48, 우측 16) 왼쪽에 붙고, 스택이 누우면 그 위에 선다. 남은 폭 안에서 줄을 바꾼다 — 스택을 가리지 않는다.
+          className="pointer-events-none absolute bottom-4 right-(--past-controls) flex max-w-[calc(100%-var(--past-controls)-1rem)] justify-end @max-[400px]:bottom-(--past-controls) @max-[400px]:right-4 @max-[400px]:max-w-[calc(100%-2rem)]"
+          style={{ "--past-controls": `${16 + CONTROL_PX + CONTROL_GAP}px` } as CSSProperties}
         >
           {legendSlot}
         </div>
       )}
-      <div ref={controlsRef} className="absolute bottom-4 right-4 flex flex-col items-center" data-mindmap-controls style={{ gap: CONTROL_GAP }}>
+      <div ref={controlsRef} className="absolute bottom-4 right-4 flex flex-col items-center @max-[400px]:flex-row" data-mindmap-controls style={{ gap: CONTROL_GAP }}>
         <ControlButton label={allOpen ? "전부 접기" : "전부 펼치기"} onClick={toggleAll}>
           {allOpen ? <ChevronsDownUp size={20} aria-hidden /> : <ChevronsUpDown size={20} aria-hidden />}
         </ControlButton>
-        <div className="flex flex-col overflow-hidden rounded-full bg-muted shadow-sm" data-mindmap-zoom>
+        <div className="flex flex-col overflow-hidden rounded-full bg-muted shadow-sm @max-[400px]:flex-row-reverse" data-mindmap-zoom>
           <ControlButton label="확대" onClick={() => zoomStep(1)} grouped>
             <Plus size={20} aria-hidden />
           </ControlButton>
-          <div aria-hidden className="mx-2 border-t border-foreground/15" />
+          <div aria-hidden className="mx-2 border-t border-foreground/15 @max-[400px]:mx-0 @max-[400px]:my-2 @max-[400px]:border-l @max-[400px]:border-t-0" />
           <ControlButton label="축소" onClick={() => zoomStep(-1)} grouped>
             <Minus size={20} aria-hidden />
           </ControlButton>
@@ -968,7 +1028,7 @@ export function MindmapSpineTree({
             <Download size={20} aria-hidden />
           </ControlButton>
         )}
-        {controlsSlot != null && <div className="flex flex-col" style={{ gap: CONTROL_GAP }}>{controlsSlot}</div>}
+        {controlsSlot != null && <div className="flex flex-col @max-[400px]:flex-row" style={{ gap: CONTROL_GAP }}>{controlsSlot}</div>}
       </div>
       <span id={`${uid}-hint`} className="sr-only">
         {layout === "roadmap"
@@ -1011,6 +1071,9 @@ function Affordance({ label, fill, onClick, style, children, ...rest }: Affordan
 /** 조작 버튼 — 원 48(`bg-muted`, 테두리 0, 그림자) · `grouped` 면 pill 그룹 안의 한 칸(자기 바탕·그림자 없음) */
 const CONTROL_PX = 48
 const CONTROL_GAP = 12
+/** 조작 스택이 한 줄로 누웠으면 그 줄과 범례 가운데 더 위의 윗변. 서 있거나 숨겨져 있으면 없다. */
+const rowTop = (stack: HTMLElement, legend: HTMLElement | null) =>
+  stack.offsetWidth > stack.offsetHeight ? Math.min(stack.offsetTop, legend?.offsetTop ?? stack.offsetTop) : undefined
 function ControlButton({ label, onClick, grouped, children, ...rest }: { label: string; onClick: () => void; grouped?: boolean; children: ReactNode } & Record<`data-${string}`, unknown>) {
   return (
     <button

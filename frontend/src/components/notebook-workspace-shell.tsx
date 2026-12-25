@@ -13,7 +13,7 @@
  *   - 열 사이 갭 16 = 리사이즈 손잡이: hover `col-resize` 커서, 드래그로 양옆 basis(%) 조절(최소 280), 더블클릭 복귀, 방향키 16px
  * 셸은 폭·접힘 폭·전이·리사이즈만 갖는다. 레일 내용·헤더·접기 버튼은 각 패널이 그린다(`collapsed` 를 같은 state 로 묶는다).
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { ChartNoAxesCombined, Copy, Grip, Maximize2, MoreVertical, Network, PanelRightClose, PanelRightOpen, Plus, Settings, Share2, Shrink } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { EditableText } from "@/components/editable-text"
@@ -27,6 +27,8 @@ import { MindmapSpineTree, mindmapRoadmapTree, mindmapSampleTree, type MindmapLa
 export type NotebookWorkspaceShellProps = {
   /** 64h 슬롯 — 바탕 투명(무대색). 브랜드·액션은 소비자 몫 */
   topbar?: ReactNode
+  /** 상단 바 바로 아래에 서는 줄 */
+  strip?: ReactNode
   left: ReactNode
   center: ReactNode
   right: ReactNode
@@ -148,6 +150,8 @@ function useCollapsibleColumn(ref: React.RefObject<HTMLDivElement | null>, colla
 
 /** 열 최소 폭 — 이보다 좁게는 끌리지 않는다 */
 export const MIN_COL_PX = 280
+/** 마인드맵 칸 최소 폭 — 단계 이름 스무 자와 펼침 원이 11px 글자로 다 들어가는 폭. 절반으로 붙인 창(960)에서 원이 잘렸다. */
+export const MAP_MIN_PX = 316
 /** 상세 열 최소 폭 — 펼친 패널 기본 폭(632). 그 아래로는 상세 머리(제목 + 아이콘 3)·피드백 쌍이 깨진다 */
 export const DETAIL_MIN_PX = 632
 /** 키보드 리사이즈 한 걸음 */
@@ -210,7 +214,7 @@ function Resizer({ onDrag, onStart, onReset, disabled, label, value }: { value: 
   )
 }
 
-export function NotebookWorkspaceShell({ topbar, left, center, right, leftCollapsed, rightCollapsed, onLeftCollapsedChange: _onLeft, onRightCollapsedChange: _onRight, detail = null, footer, ratios: ratiosProp = DEFAULT_RATIOS, onRatiosChange, narrowTab = "center", onNarrowTabChange, narrowLabels = ["출처", "대화", "결과"], className }: NotebookWorkspaceShellProps) {
+export function NotebookWorkspaceShell({ topbar, strip, left, center, right, leftCollapsed, rightCollapsed, onLeftCollapsedChange: _onLeft, onRightCollapsedChange: _onRight, detail = null, footer, ratios: ratiosProp = DEFAULT_RATIOS, onRatiosChange, narrowTab = "center", onNarrowTabChange, narrowLabels = ["출처", "대화", "결과"], className }: NotebookWorkspaceShellProps) {
   const narrow = useNarrowShell()
   const leftRef = useRef<HTMLDivElement>(null)
   const centerRef = useRef<HTMLDivElement>(null)
@@ -245,7 +249,7 @@ export function NotebookWorkspaceShell({ topbar, left, center, right, leftCollap
     const s = dragStart.current
     if (!s) return
     // 상세 열은 일반 열보다 큰 하한(632 = 펼친 패널 기본 폭) — 제목·아이콘 3·피드백 쌍이 깨지지 않는 폭에서 멈춘다(사용자 관측 2026-09-13)
-    const d = Math.max(MIN_COL_PX - s.c, Math.min(s.r - (detail === "right" ? DETAIL_MIN_PX : MIN_COL_PX), dx))
+    const d = Math.max(MIN_COL_PX - s.c, Math.min(s.r - (detail === "right" ? DETAIL_MIN_PX : MAP_MIN_PX), dx))
     if (detail === "right") {
       setDetailW(Math.round(s.r - d))
       return
@@ -267,6 +271,7 @@ export function NotebookWorkspaceShell({ topbar, left, center, right, leftCollap
       <div data-shell-topbar className="flex shrink-0 items-center" style={{ height: TOPBAR_PX }}>
         {topbar}
       </div>
+      {strip}
       {narrow && (
         <div role="tablist" aria-label="보이는 칸" data-shell-tabs className="mb-2 grid shrink-0 grid-cols-3 gap-1 rounded-full bg-foreground/5 p-1" style={{ marginInline: MARGIN_PX }}>
           {SHELL_COLUMNS.map((col, i) => (
@@ -295,7 +300,7 @@ export function NotebookWorkspaceShell({ topbar, left, center, right, leftCollap
           {center}
         </div>
         {!narrow && <Resizer label="대화와 마인드맵의 폭 조절" value={ratios[0] + ratios[1]} disabled={rightCollapsedEff} onStart={startDrag} onDrag={dragRight} onReset={reset} />}
-        <div ref={rightRef} data-shell-col="right" data-collapsed={rightCollapsedEff ? "" : undefined} className={place("right")}>
+        <div ref={rightRef} data-shell-col="right" data-collapsed={rightCollapsedEff ? "" : undefined} className={cn(place("right"), !narrow && "min-w-(--map-min)")} style={{ "--map-min": `${MAP_MIN_PX}px` } as CSSProperties}>
           {right}
         </div>
       </div>
@@ -338,7 +343,7 @@ const demoMessages: ChatMessage[] = [
 let demoId = 100
 
 // 원본 §1-2 상단 바 — outlined pill 32h(아이콘 + 라벨 14/20 500, 패딩 0 12 0 8, 간격 12) · CTA 검은 pill(`+` + 라벨, 패딩 0 16 0 12)
-function TopbarButton({ children, icon, primary, ...rest }: { children: ReactNode; icon?: ReactNode; primary?: boolean } & React.ComponentProps<"button">) {
+export function TopbarButton({ children, icon, primary, ...rest }: { children: ReactNode; icon?: ReactNode; primary?: boolean } & React.ComponentProps<"button">) {
   return (
     <button
       type="button"

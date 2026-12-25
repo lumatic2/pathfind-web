@@ -55,19 +55,17 @@ export function normalizeVerdict(raw: unknown): Verdict {
 }
 
 /**
- * 판정 4종 → 화면 표시 문구 (M5 확장 3차 step-1, 사용자 피드백 B·확정 2026-09-13).
- * 계약 값(「섞어야 함」)은 **코드·저장·서버 응답에 그대로** 두고, 사람이 읽는 자리에서만 이 함수로
- * 바꾼다 — 저장 시점에 바꾸면 옛 세션과 새 세션이 두 이름으로 섞인다. 화면에 판정을 찍는
- * 곳은 전부 이 함수 하나를 지난다(문구 정본은 `docs/app-ux-copy.md` §3-A).
+ * 판정 4종의 **짧은 이름** (M5 확장 3차 step-1, 사용자 피드백 B·확정 2026-09-13).
+ * 계약 값(「섞어야 함」)은 **코드·저장·서버 응답에 그대로** 두고, 사람이 읽는 자리에서만 바꾼다 —
+ * 저장 시점에 바꾸면 옛 세션과 새 세션이 두 이름으로 섞인다. 짧은 이름은 「이미 있음」에서 「없음」으로
+ * 바뀌었다고 두 판정을 견줄 때만 쓴다. 판정 하나를 말할 때는 아래 문장(`VERDICT_SENTENCE`)을 쓴다 —
+ * 단계 요약의 「판정 — 없음」이 판정이 없다는 말로 읽혔다(2026-12-26 사용자 선택).
  */
 const VERDICT_LABEL: Record<Verdict, string> = {
   "가져다 써도 됨": "이미 있음",
   "섞어야 함": "일부만 있음",
   "직접 해야 함": "없음",
   "선례를 못 찾음": "못 찾음",
-}
-export function verdictLabel(v: Verdict): string {
-  return VERDICT_LABEL[normalizeVerdict(v)]
 }
 
 /**
@@ -76,8 +74,7 @@ export function verdictLabel(v: Verdict): string {
  */
 const STAGE_RESULT_VERDICT = /→ \*\*(가져다 써도 됨|섞어야 함|직접 해야 함|선례를 못 찾음)\*\*/
 /**
- * 결과 줄의 판정을 **사람 말 한 문장**으로 (5차 step-9 · D5). 범례의 짧은 이름(`verdictLabel`)은
- * 마인드맵 점처럼 자리가 좁은 데서 쓰고, 대화의 결과 줄은 문장으로 말한다.
+ * 판정을 **사람 말 한 문장**으로 (5차 step-9 · D5) — 대화의 결과 줄과 단계 요약이 같은 문장을 쓴다.
  *
  * ⚠ **「선례」로 뭉뚱그리지 않는다**(2026-09-15 사용자 지적). 이 단계가 모아 오는 것은 법령·통계·공공데이터·오픈소스·후기이고,
  * 그중 「선례」라고 부를 수 있는 것은 일부뿐이다. 계약 값 이름에는 선례가 남아 있지만(저장물이라 못 바꾼다) **화면 문구는 자료로 말한다.**
@@ -263,7 +260,7 @@ function fillMissingMarks(text: string, stage?: Stage): string {
 /**
  * 마인드맵 색 어휘는 **2색 하나**다(4차 보강 3 step-22, 사용자 H18 「단계랑 항목이랑 표현이 달라? … 개념이 명료하지 않다」 → 추천 A 확정).
  * 화면이 답하는 질문은 하나 — 「남이 만든 게 있나, 내가 만들어야 하나」. 그 질문은 항목에 성립하고 단계는 항목의 합이다.
- * 판정 4종(계약 값)은 데이터·문서·대화 문장에 그대로 남고(`verdictLabel`), 마인드맵 색에서만 뺐다.
+ * 판정 4종(계약 값)은 데이터에 그대로 남아 대화와 단계 요약이 문장으로 말하고(`VERDICT_SENTENCE`), 마인드맵 색에서만 뺐다.
  */
 /** 단계 항목의 두 색 개수 — 초록 = 자료 + 「가져다 씀」 항목, 주황 = 할 일 + 「직접 함」 항목(§3-B 와 같은 규칙) */
 export function itemSplit(s: Stage): { existing: number; need: number } {
@@ -681,7 +678,7 @@ export function stageToSourceDoc(slot: StageSlot): SourceDoc {
   const lines: string[] = []
   lines.push(`# ${s.no}. ${asText(s.title)}`, "")
   if (s.desc) lines.push(asText(s.desc), "")
-  lines.push(`**판정** — ${verdictLabel(normalizeVerdict(s.verdict))}`)
+  lines.push(`**판정** — ${VERDICT_SENTENCE[normalizeVerdict(s.verdict)]}`)
   if (s.verdictReason) lines.push("", plain(s.verdictReason))
   // 조사 범위(4차 보강 2 step-20) — 로컬 조사가 채운 단계만. 어떤 물음으로 어느 채널을 몇 번 불렀나.
   if (s.scope) {

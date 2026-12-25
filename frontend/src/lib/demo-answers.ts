@@ -18,16 +18,17 @@ export const ASK_BRING = "가져다 쓸 자료만 모아 줘"
 export const GET_PATH = "PATH.md 내려받기"
 /** 조사를 막 마쳤을 때의 칩 셋 (4차 step-6, 사용자 확정 H6′ 「이후 대화할 때도 선택지 버튼들은 항상 나와야 함」). */
 export const DEFAULT_FOLLOWUPS = [ASK_FIRST, ASK_MAKE, GET_PATH]
-const askStageFirst = (no: number) => `${no}단계에서 먼저 할 일은?`
+/** 단계 안의 할 일에는 차례가 녹화돼 있지 않다 — 「먼저」를 묻지도, 위에서부터 하라고 말하지도 않는다. */
+const askStageTodo = (no: number) => `${no}단계에서 할 일은?`
 const askStageBring = (no: number) => `${no}단계에서 가져다 쓸 자료는?`
-const STAGE_FIRST = /^(\d+)단계에서 먼저 할 일은\?$/
+const STAGE_TODO = /^(\d+)단계에서 할 일은\?$/
 const STAGE_BRING = /^(\d+)단계에서 가져다 쓸 자료는\?$/
 
 export type ComposedAnswer = { text: string; citationIds: string[]; citationTitles: string[]; followups: string[] }
 
 /** 이 질문에 조사 결과로 답할 수 있나 — 답할 수 없는 칩은 화면이 아예 세우지 않는다. */
 export function canCompose(question: string): boolean {
-  return [ASK_FIRST, ASK_MAKE, ASK_BRING].includes(question) || STAGE_FIRST.test(question) || STAGE_BRING.test(question)
+  return [ASK_FIRST, ASK_MAKE, ASK_BRING].includes(question) || STAGE_TODO.test(question) || STAGE_BRING.test(question)
 }
 
 const BRING_OWNER = "가져다 씀"
@@ -200,7 +201,7 @@ export function composeExplain(node: { id: string; label: string }, stage: Stage
   let followups: string[]
   if (item?.[1] === "finding" && stage.findings?.[at]) {
     text = aboutFinding(cite, stage, at, cardOf(stage.findings[at]))
-    followups = [askStageFirst(no), ASK_BRING]
+    followups = [askStageTodo(no), ASK_BRING]
   } else if (item?.[1] === "todo" && stage.todos?.[at]) {
     text = aboutTodo(cite, stage, at, outline)
     followups = [askStageBring(no), ASK_MAKE]
@@ -215,7 +216,7 @@ export function composeExplain(node: { id: string; label: string }, stage: Stage
 }
 
 /** 단계 설명 뒤에 이어 물을 것 — 녹화한 설명 뒤에도 같은 질문을 세운다(녹화가 낸 질문은 답이 없다). */
-export const stageFollowups = (no: number): string[] => [askStageFirst(no), askStageBring(no)]
+export const stageFollowups = (no: number): string[] => [askStageTodo(no), askStageBring(no)]
 
 /** 끝난 뒤의 질문에 답한다. 답할 수 없는 질문이면 `null`. */
 export function composeChat(question: string, stages: Stage[]): ComposedAnswer | null {
@@ -256,19 +257,20 @@ export function composeChat(question: string, stages: Stage[]): ComposedAnswer |
     return done(paragraphs([`찾은 자료는 모두 ${total}건입니다. 단계마다 먼저 볼 것을 하나씩 골랐습니다.`, ...picks, "나머지는 조사 결과에 단계별로 모여 있습니다."]), [ASK_MAKE, ASK_FIRST])
   }
 
-  const first = STAGE_FIRST.exec(question)
+  const todo = STAGE_TODO.exec(question)
   const bring = STAGE_BRING.exec(question)
-  const no = Number(first?.[1] ?? bring?.[1])
+  const no = Number(todo?.[1] ?? bring?.[1])
   const s = stages.find((x) => x.no === no)
   if (!s) return null
   const next = stages.find((x) => x.no === no + 1)
-  if (first) {
-    return done(paragraphs([`${no}단계 「${tidy(s.title)}」에서는 위에서부터 하나씩 하면 됩니다.`, numbered(s.todos ?? [])]), [askStageBring(no), next ? askStageFirst(next.no) : ASK_MAKE])
+  if (todo) {
+    const todos = s.todos ?? []
+    return done(paragraphs([`${no}단계 「${tidy(s.title)}」에서 할 일은 ${todos.length}가지입니다.`, numbered(todos)]), [askStageBring(no), next ? askStageTodo(next.no) : ASK_MAKE])
   }
   const lines = strongest(s).map((i) => sourceLine(cite, s, i))
   return done(
     paragraphs([lines.length ? `${no}단계에서 찾은 자료는 ${lines.length}건입니다. 근거가 단단한 것부터 적었습니다.` : `${no}단계에서는 바로 가져다 쓸 자료를 찾지 못했습니다.`, lines.join("\n")]),
-    [askStageFirst(no), next ? askStageBring(next.no) : ASK_BRING],
+    [askStageTodo(no), next ? askStageBring(next.no) : ASK_BRING],
   )
 }
 

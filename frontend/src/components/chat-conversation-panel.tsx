@@ -100,6 +100,8 @@ type ChatConversationPanelProps = {
   composerLocked?: boolean
   /** 눌리지 않게 죽일 칩 목록(M18 데모) */
   disabledSuggestions?: string[]
+  /** 대화 끝에 서는 단추를 놓는 법 — 뜻은 `SuggestionLayout` */
+  suggestionLayout?: SuggestionLayout
   /**
    * 어시스턴트 마크(M5 확장 2차 step-4 → 3차 step-4 — 참조 구현 국소 추가, 상류 등재 대상).
    * **연속한 어시스턴트 줄에는 마지막 줄 아래에만 그린다**(사용자 재확인 2026-09-13 — 「답변 아래로」). 줄마다 반복하면
@@ -240,6 +242,15 @@ function safeUrl(raw: string): string | null {
  * 인라인 조각을 그린다. `startN` 은 **배지 순번의 이어달리기**다 — 굵은 글씨 안을 재귀로 훑을 때
  * 번호가 1부터 다시 시작하면 같은 문단에 같은 번호가 두 번 선다.
  */
+/** 맨 주소를 사람이 읽는 글자로 — `%EB%B2%95…` 처럼 풀린 한글을 되돌린다. 눌러서 가는 주소는 그대로다. */
+function readableUrl(url: string): string {
+  try {
+    return decodeURI(url)
+  } catch {
+    return url
+  }
+}
+
 function renderInline(text: string, ctx: InlineCtx, keyPrefix: string): ReactNode[] {
   return renderInlineParts(text, ctx, keyPrefix, 0).nodes
 }
@@ -312,7 +323,7 @@ function renderInlineParts(text: string, ctx: InlineCtx, keyPrefix: string, star
       out.push(
         href ? (
           <a key={key} href={href} target="_blank" rel="noreferrer noopener" className="break-all underline underline-offset-2 hover:text-foreground">
-            {m[8]}
+            {readableUrl(m[8])}
           </a>
         ) : (
           <span key={key}>{m[8]}</span>
@@ -600,6 +611,21 @@ function Reasoning({ reasoning }: { reasoning: NonNullable<ChatMessage["reasonin
  * ⚠ 이유가 없는 화면(승인 칩·완주 후 후속 칩·첫 화면)에서는 두 prop 이 비어 **종전 모양 그대로** 선다 —
  *   이 셋이 같은 부품을 쓰므로 한쪽을 고치면 세 화면이 같이 바뀐다.
  */
+/**
+ * 단추를 놓는 법.
+ * `stack` 세로로 쌓는다 — 답마다 이유가 붙는 인터뷰의 기본.
+ * `wrap`·`scroll` 짧은 단추를 가로로 눕히고 **칸 아래에 붙인다** — 글이 칸보다 길어도 다음에 누를 것이 접힌 아래로 숨지 않는다.
+ * 글이 짧으면 종전처럼 글 바로 아래에 선다. `wrap` 은 넘치면 줄을 바꾸고, `scroll` 은 한 줄로 두고 옆으로 민다(좁은 화면).
+ */
+type SuggestionLayout = "stack" | "wrap" | "scroll"
+const SUGGESTION_LAYOUT: Record<SuggestionLayout, string> = {
+  stack: "flex-col items-start",
+  wrap: "flex-wrap px-4 py-1",
+  scroll: "overflow-x-auto overscroll-x-contain px-4 py-1 [scrollbar-width:none]",
+}
+/** 붙어 있는 단추 줄의 바탕 — 밑으로 지나가는 글이 단추에 닿기 전에 흐려진다. */
+const PINNED = "sticky bottom-0 z-10 -mx-4 bg-card pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card"
+
 function Suggestions({
   items,
   onPick,
@@ -608,8 +634,10 @@ function Suggestions({
   recommended,
   directInputLabel,
   disabled,
+  layout = "stack",
 }: {
   items: string[]
+  layout?: SuggestionLayout
   onPick?: (s: string) => void
   notes?: Record<string, string>
   reasons?: Record<string, string>
@@ -618,8 +646,8 @@ function Suggestions({
   /** 눌리지 않는 칩(M18 데모) — 보이되 회색으로 죽인다. 녹화에 없는 갈래를 누르면 내용이 어긋난다. */
   disabled?: string[]
 }) {
-  return (
-    <div data-chat-suggestions className={cn("flex flex-col items-start gap-2 origin-bottom-left", ENTER_IN)}>
+  const list = (
+    <div data-chat-suggestions data-layout={layout} className={cn("flex gap-2 origin-bottom-left", SUGGESTION_LAYOUT[layout], ENTER_IN)}>
       {items.map((s) => {
         const why = reasons?.[s]
         const isRecommended = recommended === s && s !== directInputLabel
@@ -640,6 +668,7 @@ function Suggestions({
               // 한 줄짜리는 종전 그대로 알약, 이유가 붙어 두 줄이 되면 둥근 사각이 된다(알약은 두 줄에서 양 끝이 뭉개진다)
               why ? "gap-0.5 rounded-2xl py-2" : "rounded-full",
               isRecommended && "border-foreground",
+              layout === "scroll" && "shrink-0 whitespace-nowrap",
               // 죽은 칩 — 보이되 눌리지 않는다(M18 데모). 상태 레이어(hover)도 빼야 눌릴 것처럼 안 보인다.
               isDisabled ? "cursor-not-allowed border-border/50 text-muted-foreground/60 opacity-60" : STATE_LAYER,
             )}
@@ -668,6 +697,7 @@ function Suggestions({
       })}
     </div>
   )
+  return layout === "stack" ? list : <div className={PINNED}>{list}</div>
 }
 
 /**
@@ -681,7 +711,7 @@ function Suggestions({
  * M117 보강(옵트인 — 기본 렌더 무변경): `reasoning`·`citations` + `renderCitation` 슬롯 · `suggestions` 세로 칩 ·
  * `scopeLabel` 근거 범위 · `draft` 제어 · `variant="grounded"`. 관측 근거 `evidence/m117/…observation.md` §3.
  */
-export function ChatConversationPanel({ messages, status, onSend, onRetry, errorMessage = "The assistant could not respond. Your message was not lost.", retryLabel = "Retry", emptyHint, variant = "default", renderCitation, suggestions, onSuggestion, scopeLabel, draft: draftProp, onDraftChange, title, showHeaderActions = true, emptyTitle, emptyIcon, suggestionsPrompt, onSaveNote, onCopy, onFeedback, saveNoteLabel = "메모에 저장", composerPlaceholder = "소스에 대해 물어보세요", composerLocked = false, disabledSuggestions, renderAssistantMark, waitingLabel, directInputLabel, suggestionNotes, suggestionReasons, recommendedSuggestion, className }: ChatConversationPanelProps) {
+export function ChatConversationPanel({ messages, status, onSend, onRetry, errorMessage = "The assistant could not respond. Your message was not lost.", retryLabel = "Retry", emptyHint, variant = "default", renderCitation, suggestions, onSuggestion, scopeLabel, draft: draftProp, onDraftChange, title, showHeaderActions = true, emptyTitle, emptyIcon, suggestionsPrompt, onSaveNote, onCopy, onFeedback, saveNoteLabel = "메모에 저장", composerPlaceholder = "소스에 대해 물어보세요", composerLocked = false, disabledSuggestions, suggestionLayout = "stack", renderAssistantMark, waitingLabel, directInputLabel, suggestionNotes, suggestionReasons, recommendedSuggestion, className }: ChatConversationPanelProps) {
   const waitingSeconds = useElapsedSeconds(status === "waiting")
   const [draftState, setDraftState] = useState("")
   const composerRef = useRef<HTMLTextAreaElement>(null)
@@ -701,16 +731,27 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
   const threadRef = useRef<HTMLDivElement>(null)
   const grounded = variant === "grounded"
 
+  const zeroState = grounded && emptyTitle != null && messages.length === 0 && status === "idle"
+  const showTrailingSuggestions = Boolean(suggestions?.length) && status !== "waiting" && !zeroState
+  const pinned = showTrailingSuggestions && suggestionLayout !== "stack"
+
   const seenRef = useRef(0)
+  const firstIdRef = useRef<string>(undefined)
   useEffect(() => {
     const thread = threadRef.current
     if (!thread) return
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-    // 저장된 대화를 다시 열 때는 곧바로 맨 아래에 선다 — 미끄러지면 수천 px 이 2초 가까이 흘러간다.
-    const reopened = seenRef.current === 0 && messages.length > 2
+    // 다른 대화를 열 때는 곧바로 제자리에 선다 — 미끄러지면 수천 px 이 2초 가까이 흘러간다.
+    const switched = messages[0]?.id !== firstIdRef.current && (messages.length > 2 || seenRef.current > 0)
+    firstIdRef.current = messages[0]?.id
     seenRef.current = messages.length
-    thread.scrollTo({ top: thread.scrollHeight, behavior: reduce || reopened ? "auto" : "smooth" })
-  }, [messages, status])
+    // 답은 **물은 말부터** 보인다 — 맨 아래로 내리면 긴 답의 끝부터 읽게 된다. 단추가 칸 아래에 붙어 있을 때만 그렇다:
+    // 단추가 글 끝에 서는 동안에는(인터뷰) 맨 아래로 내려야 고를 것이 보인다.
+    const answered = pinned && messages[messages.length - 1]?.role === "assistant" && messages[messages.length - 2]?.role === "user"
+    const asked = answered ? [...thread.querySelectorAll<HTMLElement>('[data-chat-role="user"]')].pop() : undefined
+    const top = asked ? asked.offsetTop - parseFloat(getComputedStyle(thread).paddingTop) : thread.scrollHeight
+    thread.scrollTo({ top, behavior: reduce || switched ? "auto" : "smooth" })
+  }, [messages, status, pinned])
 
   const canSend = draft.trim().length > 0 && status !== "waiting" && !composerLocked
 
@@ -721,8 +762,6 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
   }
 
   const hasActions = Boolean(onSaveNote || onCopy || onFeedback)
-  const zeroState = grounded && emptyTitle != null && messages.length === 0 && status === "idle"
-  const showTrailingSuggestions = Boolean(suggestions?.length) && status !== "waiting" && !zeroState
 
   return (
     <div className={className ? cn(ROOT_CLASS, className) : ROOT_CLASS}>
@@ -746,7 +785,7 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
           컨테이닝 블록이 최초 컨테이닝 블록(뷰포트)이 된다 — 그러면 이 상자의 `overflow-y-auto`
           가 **그 스팬들을 못 자르고** 문서 전체가 말풍선 수만큼 길어진다(실측 1280×800·80줄에서
           `documentElement.scrollHeight` 7992, 페이지 스크롤 7192px). 이 한 단어가 그 사슬을 닫는다. */}
-      <div ref={threadRef} aria-label="대화" className="relative flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-live="polite">
+      <div ref={threadRef} aria-label="대화" className={cn("relative flex-1 space-y-3 overflow-y-auto p-4", pinned && "pb-0")} role="log" aria-live="polite">
         {zeroState ? (
           // 원본 §3 빈 상태 — 좌정렬 컨테이너(패딩 48 40 · max 672) · 👋 48 · 제목 32/40 400 · 본문 14/24 · 유도 14/24 500 · 칩 세로
           <div data-chat-zero className="flex flex-col items-start gap-4" style={{ padding: `${ZERO_PAD_Y_PX - 16}px ${ZERO_PAD_X_PX - 16}px`, maxWidth: ZERO_MAX_PX }}>
@@ -822,7 +861,7 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
           return (
             <Fragment key={message.id}>
             {message.sectionStart ? <hr data-chat-section-rule className="my-2 w-full border-0 border-t border-border" /> : null}
-            <div className={message.role === "user" ? "flex justify-end" : "flex justify-start"}>
+            <div data-chat-role={message.role} className={message.role === "user" ? "flex justify-end" : "flex justify-start"}>
               {message.reasoning && message.role === "assistant" ? <Reasoning reasoning={message.reasoning} /> : null}
               <div
                 className={cn(
@@ -895,7 +934,7 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
         {showTrailingSuggestions ? (
           <>
             {suggestionsPrompt ? <p className="text-sm font-medium leading-6">{suggestionsPrompt}</p> : null}
-            <Suggestions items={suggestions!} onPick={pick} notes={suggestionNotes} reasons={suggestionReasons} recommended={recommendedSuggestion} directInputLabel={directInputLabel} disabled={disabledSuggestions} />
+            <Suggestions items={suggestions!} onPick={pick} notes={suggestionNotes} reasons={suggestionReasons} recommended={recommendedSuggestion} directInputLabel={directInputLabel} disabled={disabledSuggestions} layout={suggestionLayout} />
           </>
         ) : null}
       </div>

@@ -35,6 +35,10 @@ const SPEED = 0.45
 
 let manifest: DemoScenario[] | null = null
 let bundle: Bundle | null = null
+/** 한 번 받은 녹화는 다시 받지 않는다 — 예시를 오갈 때 바로 바뀐다. */
+const loaded = new Map<string, Promise<Bundle>>()
+/** 마지막으로 고른 예시. 먼저 누른 것이 늦게 도착해도 나중에 누른 것을 덮지 않는다. */
+let wanted: string | null = null
 /** 순서 매칭용 커서 — 엔드포인트마다 몇 번째 응답까지 썼나. */
 const cursor: Record<string, number> = {}
 
@@ -45,29 +49,33 @@ export async function loadScenarios(): Promise<DemoScenario[]> {
   return manifest
 }
 
-/** 첫 발화로 시나리오를 고른다 — 카드 라벨이 곧 녹화의 첫 답이라 이것으로 갈린다. */
-export async function selectScenarioByOpening(text: string): Promise<boolean> {
-  const list = await loadScenarios()
-  const hit = list.find((s) => s.opening && s.opening.trim() === text.trim())
-  if (!hit) return false
-  await selectScenario(hit.id)
+/** 녹화 한 벌을 받아 둔다. 못 받으면 다음에 다시 받을 수 있게 비운다. */
+export function loadRecording(id: string): Promise<Bundle> {
+  const had = loaded.get(id)
+  if (had) return had
+  /* ⚠ 없는 파일에도 **200 이 온다** — 정적 호스팅(vite preview·Vercel)이 SPA 폴백으로 `index.html` 을
+     돌려주기 때문이다(2026-09-20 실측). 상태 코드로는 못 가리므로 파싱 실패도 「못 받음」으로 읽는다. */
+  const got = fetch(`/demo/${encodeURIComponent(id)}.json`).then(async (res) => {
+    if (!res.ok) throw new Error(`녹화를 받지 못했습니다(${res.status}).`)
+    return (await res.json()) as Bundle
+  })
+  loaded.set(id, got)
+  got.catch(() => loaded.delete(id))
+  return got
+}
+
+/** 이 예시를 틀 준비를 한다. 기다리는 사이 다른 예시를 골랐으면 false. */
+export async function selectScenario(id: string): Promise<boolean> {
+  wanted = id
+  const got = await loadRecording(id)
+  if (wanted !== id) return false
+  bundle = got
+  rewind()
   return true
 }
 
-export async function selectScenario(id: string): Promise<void> {
-  if (bundle?.id === id) return
-  const missing = new Error("이 예시는 데모에 담겨 있지 않습니다. 첫 화면에서 다른 예시를 골라 주세요.")
-  const res = await fetch(`/demo/${encodeURIComponent(id)}.json`)
-  if (!res.ok) throw missing
-  /* ⚠ 없는 파일에도 **200 이 온다** — 정적 호스팅(vite preview·Vercel)이 SPA 폴백으로 `index.html` 을
-     돌려주기 때문이다(2026-09-20 실측). 상태 코드로는 못 가리므로 파싱 실패를 「없음」으로 읽는다. */
-  let parsed: unknown
-  try {
-    parsed = await res.json()
-  } catch {
-    throw missing
-  }
-  bundle = parsed as Bundle
+/** 처음부터 다시 틀 때 — 순서로 맞추는 응답을 첫 번째로 돌린다. */
+export function rewind(): void {
   for (const k of Object.keys(cursor)) delete cursor[k]
 }
 
@@ -95,9 +103,14 @@ export function answerable(question: string): boolean {
   return question === GET_PATH || canCompose(question) || (!!bundle?.calls.chat?.length && allowedChoices().includes(question))
 }
 
-export function resetScenario(): void {
-  bundle = null
-  for (const k of Object.keys(cursor)) delete cursor[k]
+/** 지금 고른 녹화의 응답들 — 재생하지 않고 결과만 쓸 때(`demo-finished.ts`). */
+export function recorded(endpoint: string): { key: string | null; response: unknown }[] {
+  return bundle?.calls[endpoint] ?? []
+}
+
+/** 지금 고른 녹화에서 이 자료의 카드 본문. 없으면 빈 글. */
+export function recordedCard(f: Finding, stage: Stage): string {
+  return bundle ? cardFor(bundle, f, stage) : ""
 }
 
 /** `/api/channel-plan` → `channel-plan` */
@@ -171,7 +184,7 @@ function cardFor(b: Bundle, f: Finding, stage: Stage): string {
  * 못 찾으면 그 엔드포인트의 첫 응답으로 떨어지고, 그것도 없으면 사람이 읽을 오류를 던진다.
  */
 export async function playback<T>(path: string, body: unknown): Promise<T> {
-  if (!bundle) throw new Error("데모에서는 첫 화면의 예시 가운데 하나를 골라 주세요.")
+  if (!bundle) throw new Error("데모에서는 위의 예시 가운데 하나를 골라 주세요.")
 
   const endpoint = endpointOf(path)
   if (endpoint === "explain") return (await playExplain(bundle, body as ExplainBody)) as T
@@ -180,12 +193,12 @@ export async function playback<T>(path: string, body: unknown): Promise<T> {
     /* 자료 카드는 **아무거나 돌려주면 안 된다** — 녹화가 없는데 다른 응답을 주면 A 문서 자리에 B 문서 요약이 굳는다
        (M18 2026-09-20 리뷰 지적 B1). `degraded` 로 돌려주면 화면이 원래 사실 본문을 그대로 둔다(`lib/api.ts` 의 계약). */
     const { finding, stage } = body as { finding: Finding; stage: Stage }
-    await wait(MIN_MS)
     const markdown = cardFor(bundle, finding, stage)
+    await wait(MIN_MS)
     return { markdown, degraded: !markdown } as T
   }
   const calls = bundle.calls[endpoint]
-  if (!calls?.length) throw new Error("이 동작은 데모에 담겨 있지 않습니다. 첫 화면의 예시로 돌아가 주세요.")
+  if (!calls?.length) throw new Error("이 동작은 데모에 담겨 있지 않습니다. 위의 예시를 다시 골라 주세요.")
 
   const key = keyOf(endpoint, body)
   let hit = key != null ? calls.find((c) => c.key === key) : undefined
@@ -195,6 +208,7 @@ export async function playback<T>(path: string, body: unknown): Promise<T> {
     cursor[endpoint] = n + 1
   }
 
-  await pace(hit.ms)
+  // 소주제는 단계가 끝난 뒤에 뒤따라 온다 — 실제만큼 끌면 「조사를 마쳤습니다」 뒤에 목록이 한 번 더 움직인다.
+  await (endpoint === "outline" ? wait(MIN_MS) : pace(hit.ms))
   return hit.response as T
 }

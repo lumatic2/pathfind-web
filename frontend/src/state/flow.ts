@@ -270,11 +270,16 @@ function msg(role: ChatEntry["role"], text: string, extra: Partial<ChatEntry> = 
  * 아코디언 안으로 접어 버린다(표식이 문구보다 먼저 판정된다).
  */
 function stagePendingEntry(stage: Stage): ChatEntry {
-  return msg("assistant", `${stage.no}. ${stage.title} · 자료를 찾는 중…`, {
+  return msg("assistant", stageSeat(stage, "차례를 기다리는 중…"), {
     id: stageResultId(stage.no),
     kind: "progress",
     pinned: true,
   })
+}
+
+/** 미리 깐 자리의 한 줄. 한 번에 셋씩 도니 시작하기 전에는 기다린다고 말하고, 시작할 때 `runStage` 가 바꾼다 — 왼쪽 목록·지도와 같은 말을 하게(2026-12-26). */
+function stageSeat(stage: Stage, state: string): string {
+  return `${stage.no}. ${stage.title} · ${state}`
 }
 
 /** 결과 줄의 **고정 id**. 2파 보강이 같은 자리를 덮는다 — 줄을 새로 달면 같은 단계가 두 번 선다. */
@@ -351,6 +356,7 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
         .map((m) => ({ role: m.role, text: m.text }))
       add(msg("user", text))
       patch({ busy: true, error: null })
+      const generation = researchGeneration.current
       try {
         const r = await api.chat({
           summary: s.summary,
@@ -358,6 +364,7 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
           stages: s.stages.filter((x) => x.status === "done").map((x) => x.stage),
           history: [...history, { role: "user", text }],
         })
+        if (generation !== researchGeneration.current) return
         add(
           msg("assistant", r.answer, {
             kind: "chat",
@@ -368,7 +375,7 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
         )
         patch({ busy: false })
       } catch (e) {
-        patch({ busy: false, error: (e as Error).message })
+        if (generation === researchGeneration.current) patch({ busy: false, error: (e as Error).message })
       }
     },
     [add, patch],
@@ -403,12 +410,14 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
           ]
         : s.history
 
+      const generation = researchGeneration.current
       try {
         const r = await api.grill(
           s.turnCount === 0 && !s.pending
             ? { question: answer, history: [], turnCount: 0 }
             : { answer, history, turnCount: s.turnCount },
         )
+        if (generation !== researchGeneration.current) return
 
         if (r.done) {
           const summary = (r.summary ?? "").trim()
@@ -427,7 +436,7 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
         )
         patch({ busy: false, pending: r, history, turnCount: r.turnCount })
       } catch (e) {
-        patch({ busy: false, error: (e as Error).message })
+        if (generation === researchGeneration.current) patch({ busy: false, error: (e as Error).message })
       }
     },
     [add, patch, askRoadmap],
@@ -473,6 +482,7 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
       const base = stageInput ?? slot?.stage
       if (!base || slot?.status === "done") return
       dispatch({ type: "setStage", index, slot: { status: "running" } })
+      dispatch({ type: "replaceMessage", id: stageResultId(base.no), message: { text: stageSeat(base, "자료를 찾는 중…") } })
       // 4함수 경로도 지금 무엇을 하는지 말한다 — 이 줄이 없으면 조사 중 화면이 침묵한다(문구 정본 §2-5).
       // 6차 step-6 — **어디를 뒤지는지**까지 말한다. 채널 계획은 코드 규칙이라 모델을 안 부르고 빨리 온다.
       // 못 받아도 조사는 그대로 간다(실패는 빈 배열 → 일반 문구). 이 줄 때문에 단계가 막히면 안 된다.
@@ -917,14 +927,16 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
 
       add(msg("user", `「${node.label}」 항목을 설명해 주세요.`))
       patch({ busy: true, error: null, selectedId: node.id })
+      const generation = researchGeneration.current
       // 진한 바탕은 「지금 이 노드를 설명하는 중」 신호다 — 답이 오면(실패해도) 원래 색으로 돌아온다(4차 보강 step-8a, H7).
       try {
         const r = await api.explain({ node, stage: slot?.stage ?? null, summary: s.summary })
+        if (generation !== researchGeneration.current) return
         // 후속 칩은 그 노드 것(4차 보강 2 step-19, H16) — 서버가 안 주면 App 이 기본 3 으로 채운다
         add(msg("assistant", r.explanation, { kind: "node-explain", citationTitles: r.citationTitles, citationIds: r.citationIds, suggestions: r.followups?.length ? r.followups : undefined }))
         patch({ busy: false, selectedId: null })
       } catch (e) {
-        patch({ busy: false, error: (e as Error).message, selectedId: null })
+        if (generation === researchGeneration.current) patch({ busy: false, error: (e as Error).message, selectedId: null })
       }
     },
     [add, patch],
@@ -935,15 +947,18 @@ export function useFlow(session: Session, dispatch: (a: Action) => void) {
     const s = sessionRef.current
     if (!s.bigPicture || s.exportState.busy) return null
     patch({ exportState: { ...s.exportState, busy: true } })
+    const generation = researchGeneration.current
     try {
       const r = await api.handoff({
         bigPicture: s.bigPicture,
         stages: s.stages.filter((x) => x.status === "done").map((x) => x.stage),
         summary: s.summary,
       })
+      if (generation !== researchGeneration.current) return null
       patch({ exportState: { roadmapMarkdown: r.handoffMarkdown, title: r.title, busy: false } })
       return r
     } catch (e) {
+      if (generation !== researchGeneration.current) return null
       patch({ exportState: { ...sessionRef.current.exportState, busy: false }, error: (e as Error).message })
       return null
     }
