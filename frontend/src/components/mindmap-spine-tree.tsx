@@ -571,7 +571,8 @@ export function MindmapSpineTree({
       let w = vw
       let h = vh
       let z = zoomFor(w, h)
-      if (stack && h / 2 + (box.h * z) / 2 > stack.offsetTop && w / 2 + (box.w * z) / 2 > stack.offsetLeft) {
+      // 조작 단추를 숨긴 자리(소개 화면)에서는 피할 것이 없다 — 숨은 상자는 자리가 0 으로 나와 지도가 0.25 배로 줄었다(2026-12-26).
+      if (stack?.offsetParent && h / 2 + (box.h * z) / 2 > stack.offsetTop && w / 2 + (box.w * z) / 2 > stack.offsetLeft) {
         if (box.h * least <= stack.offsetTop - FIT_PADDING) h = stack.offsetTop
         else w = stack.offsetLeft
         z = zoomFor(w, h)
@@ -596,13 +597,13 @@ export function MindmapSpineTree({
       const y = Math.min(...nodes.map((n) => n.y))
       return { x, y, w: Math.max(...nodes.map((n) => n.x + n.w + (n.hasChildren ? AFF_SPAN : 0))) - x, h: Math.max(...nodes.map((n) => n.y)) + NODE_H - y }
     }
-    /** 처음 모습 — 전체 맞춤(≤1×). 그러면 글자가 6px 까지 작아지는 자리(휴대폰, 세 칸 가운데 오른쪽 칸)에서는 단계 줄만 읽히게 담는다. */
+    /** 처음 모습 — 전체 맞춤(≤1×). fan 에서 그러면 글자가 6px 까지 작아지는 자리(휴대폰, 세 칸 가운데 오른쪽 칸)에서는 단계 줄만 읽히게 담는다. */
     const overview = (moving: boolean) => {
       const { width: vw, height: vh } = vp.getBoundingClientRect()
       const whole = { x: 0, y: 0, w: lay.width + AFF_SPAN, h: lay.height + AFF_SPAN }
       const z = Math.min((vw - 2 * FIT_PADDING) / whole.w, (vh - 2 * FIT_PADDING) / whole.h)
-      if (stages.length && z * LABEL_PX < MIN_LABEL_PX) frame(boxOf(stages), READABLE_ZOOM, moving, "left")
-      else frame(whole, READABLE_ZOOM, moving, "left", ZOOM_MIN)
+      if (layout === "fan" && stages.length && z * LABEL_PX < MIN_LABEL_PX) frame(boxOf(stages), READABLE_ZOOM, moving, "left")
+      else frame(whole, layout === "fan" ? READABLE_ZOOM : clamp(z, ZOOM_MIN, READABLE_ZOOM), moving, "left", ZOOM_MIN)
     }
     if (!fittedOnce.current) {
       fittedOnce.current = true
@@ -624,7 +625,7 @@ export function MindmapSpineTree({
     const kids = p.expanded ? lay.nodes.filter((n) => n.parentId === p.node.id) : []
     frame(boxOf([p, ...kids]), Math.max(zoom, READABLE_ZOOM), true, "right")
     // eslint-disable-next-line react-hooks/exhaustive-deps -- zoom 은 읽기만 한다(줌 변경이 카메라를 다시 움직이면 안 된다)
-  }, [lay, measured, frame, placedById])
+  }, [lay, measured, frame, placedById, layout])
 
   // 줌 — 커서(또는 뷰포트 중심) 고정점. 버튼은 정수 레벨로 스냅한다(level 2 = 정확히 2×).
   const zoomTo = useCallback((next: number, cx?: number, cy?: number) => {
