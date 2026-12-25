@@ -14,7 +14,9 @@ PATH.md 로 내놓는 서비스입니다. **MABC 2026 결선 출품작**(예선 
 - 앱에서 예시 주제 3개 중 하나를 고르면, **실제로 한 번 돌린 조사를 녹화한 것**을 그대로 재생합니다
   (인터뷰 → 조사 6단계 → 마인드맵 → 노드 설명 → PATH.md 내려받기까지 완주합니다)
 - 녹화 재생이라 자유 입력은 잠겨 있습니다
-- 재생 코드: `frontend/src/lib/demo-player.ts` · 녹화 데이터: `public/demo/`
+- 녹화에 없는 노드 설명과 조사가 끝난 뒤의 질문은, 녹화한 조사 결과(단계 설명·찾은 자료·할 일)에서 해당하는 대목을 골라 답합니다.
+  새로 쓰는 것은 이음말뿐이고, 자료에 없는 말은 보태지 않습니다
+- 재생 코드: `frontend/src/lib/demo-player.ts` · 답을 골라 짜는 코드: `frontend/src/lib/demo-answers.ts` · 녹화 데이터: `public/demo/`
 
 **심사에 낸 그 형상은 태그로 남아 있습니다** — `submission-2026-09-16`(2026-09-16 23:57 배포본).
 그때는 `api/` 6함수가 Solar Pro 4 를 서버에서 호출했습니다.
@@ -85,9 +87,10 @@ frontend/src/
   state/              타입·저장·흐름·파생 상태
   lib/api.ts          데이터 진입점 — 데모 빌드에서는 재생기로 간다
   lib/demo-player.ts  녹화 재생기 (순서·키 매칭)
+  lib/demo-answers.ts 녹화에 없는 답을 녹화한 조사 결과에서 골라 짠다
   landing/            랜딩 진입 (디자인 시스템 레포 examples/glide-landing 복사본)
 
-frontend/src/components/   https://ui.askewly.com 레지스트리 설치본 — 손으로 고치지 않는다
+frontend/src/components/   https://ui.askewly.com 레지스트리에서 가져와 이 화면에 맞게 고친 부품
   mindmap-spine-tree
   grounded-source-panel
   chat-conversation-panel
@@ -106,15 +109,15 @@ docs/api-contract.md  서버 API 계약
 ```
 
 - **진입**: `index.html`(랜딩) → `app.html`(앱). 둘 다 `vite.config.ts`의 빌드 입력.
-- **서버**: `api/*.js` 함수 하나가 엔드포인트 하나. 기존 `grill`·`pathfind`·`stage`·`handoff` 넷은 요청·응답 모양을 바꾸지 않는다. 신설은 `explain`·`chat`·`outline`·`source-card`.
+- **서버**(제출 당시): `api/*.js` 함수 하나가 엔드포인트 하나였다. 지금은 재생기가 같은 요청·응답 모양(`docs/api-contract.md`)으로 답한다.
 - **앱 상태 모양**: `docs/app-state.md`
 - **제출물**: `PRD.md`, `README.md`
 
 ---
 
-## 사용한 외부 API · 출처 표기
+## 사용한 외부 API · 출처 표기 (제출 당시)
 
-규정상 비-LLM 공개 외부 API는 허용된다. 사용 시 출처를 표기한다.
+지금은 부르지 않는다. 부르던 코드는 `submission-2026-09-16` 태그에 있다.
 
 1. **네이버 검색** — `api/_channels/naver.js`
 2. **GitHub** — `api/_channels/github.js`
@@ -126,7 +129,7 @@ docs/api-contract.md  서버 API 계약
 
 ## 디자인 자산 출처
 
-`frontend/src/components/`는 `https://ui.askewly.com` 레지스트리 설치본이다. 손으로 고치지 않는다. 재설치는 `npx shadcn@latest add https://ui.askewly.com/r/<이름>.json --overwrite`.
+`frontend/src/components/`는 `https://ui.askewly.com` 레지스트리에서 가져왔다. 이 화면에 맞게 고친 곳이 있어, `--overwrite` 로 다시 설치하면 그 수정이 사라진다.
 
 주요 자산 네 가지:
 
@@ -153,7 +156,7 @@ docs/api-contract.md  서버 API 계약
 
 ---
 
-## 규칙 (요약)
+## 규칙 (제출 당시)
 
 - LLM은 **Solar Pro 4만**. 모델 ID는 `solar-pro4`(하이픈 없음), `max_tokens` 명시. 외부 LLM 호출 금지.
 - 개발 도구는 **Hermes Agent만**.

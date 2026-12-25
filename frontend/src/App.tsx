@@ -22,12 +22,13 @@ import { deleteRoadmap, getRoadmap, listRoadmaps, newRoadmapId, renameRoadmap, s
 import { GroundedSourcePanel, type GroundedSource } from "@/components/grounded-source-panel"
 import { ChatConversationPanel, renderMarkdown, type ChatCitation, type ChatMessage, type ChatStatus } from "@/components/chat-conversation-panel"
 import * as api from "@/lib/api"
-import { DEMO, activeScenario, allowedChoices, loadScenarios, selectScenarioByOpening, type DemoScenario } from "@/lib/demo-player"
+import { DEMO, activeScenario, allowedChoices, answerable, loadScenarios, questionCount, selectScenarioByOpening, type DemoScenario } from "@/lib/demo-player"
+import { DEFAULT_FOLLOWUPS, GET_PATH as DOWNLOAD_LABEL } from "@/lib/demo-answers"
 import type { MindmapNode } from "@/components/mindmap-spine-tree"
 import { useSession } from "@/state/store"
 import { APPROVE_LABEL, REVISE_LABEL, useFlow } from "@/state/flow"
 import { CHANNEL_NAME } from "@/state/waiting-lines"
-import { applyGlobalCitations, buildMindmap, buildSourceDocs, planningSourceDoc, channelTallyLine, displayStageResult, globalCitationNumbers, mindmapLegend, normalizeChoices, sourceAncestors, splitLabel, stageFoundList, stageNoFromNodeId } from "@/state/derive"
+import { applyGlobalCitations, marksAfterPunctuation, stripMarks, buildMindmap, buildSourceDocs, planningSourceDoc, channelTallyLine, displayStageResult, globalCitationNumbers, mindmapLegend, normalizeChoices, sourceAncestors, splitLabel, stageFoundList, stageNoFromNodeId } from "@/state/derive"
 import { phaseLine } from "@/state/waiting-lines"
 import { useQuota } from "@/state/quota"
 import type { ChatEntry, SourceDoc, Stage, StageSlot } from "@/state/types"
@@ -351,13 +352,6 @@ const EXAMPLE_STARTERS = [
 const DIRECT_INPUT_LABEL = "직접 입력"
 /** 승인 칩 옆 주석 — 누르기 전에 무엇이 줄어드는지 말한다(피드백 A8 · 문구 정본 §2-4). */
 const APPROVE_NOTE = "횟수 1회 소진"
-/**
- * 조사 끝난 뒤(ready) 기본 후속 칩 3 (4차 step-6, 사용자 확정 H6′ 「이후 대화할 때도 선택지 버튼들은 항상 나와야 함」).
- * 완주 직후·노드 설명 뒤·서버가 후속을 비워 보낸 뒤 전부 이 셋이 선다. 값은 `server/chat.mjs` `DEFAULT_FOLLOWUPS` 와 같아야 한다(문구 정본 §2-10).
- */
-const DEFAULT_FOLLOWUPS = ["이 패스에서 먼저 할 일은?", "직접 만들 것만 순서대로 정리해 줘", "PATH.md 내려받기"]
-/** 이 칩은 보내지 않고 PATH.md 창을 연다 — 승인 칩과 같은 클라이언트 처리(메시지 추가 0). */
-const DOWNLOAD_LABEL = DEFAULT_FOLLOWUPS[2]
 /** 보관 실패 한 줄(문구 정본 §2-14) — 저장 공간이 찼을 때. 새 로드맵·열기는 그대로 진행된다. */
 const SAVE_FAILED = "저장 공간이 차서 보관하지 못했습니다. 목록에서 패스를 지워 주세요."
 const formatSavedAt = (iso: string) => {
@@ -391,6 +385,10 @@ function SourceBody({ doc, card, loading }: { doc: SourceDoc; card?: string; loa
   )
 }
 
+/** 내려받는 문서를 읽기 좋게 고른다 — 가리키는 곳이 없는 번호를 떼고, 기계 시각(`2026-09-19T17:10:15.817Z`)은 우리 날짜(`2026-09-20`)로. */
+const tidyPath = (text: string) =>
+  stripMarks(text).replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, (iso) => new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }))
+
 function downloadText(name: string, text: string) {
   const blob = new Blob([text], { type: "text/markdown;charset=utf-8" })
   const url = URL.createObjectURL(blob)
@@ -406,8 +404,8 @@ function downloadText(name: string, text: string) {
  * 점 그리기는 지도 위 점과 같은 규칙(색은 `color`, 채움은 `currentColor`, 빈 점은 안쪽 테두리)이라 계산값이 일치한다.
  * 부품(`MindmapSpineTree.legendSlot`)은 자리만 주고 포인터를 통과시킨다.
  */
-function MindmapLegend() {
-  const items = mindmapLegend()
+function MindmapLegend({ pending }: { pending: boolean }) {
+  const items = mindmapLegend(pending)
   return (
     // 카드 없이 배경 위 글자(4차 보강 3 step-22, 사용자 H19 「카드로 감싸지 말고 패널 하단 빈 공간에 배경 위에」). 먹 글자(대비 규칙).
     <div data-mindmap-legend className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 px-1 py-1 text-sm text-foreground">
@@ -772,7 +770,8 @@ export default function App() {
     const maps = globalCitationNumbers(out)
     const renumbered = out.map((m, i) => {
       const got = applyGlobalCitations(m.text, m.citations, maps[i])
-      return got.text === m.text && got.citations === m.citations ? m : { ...m, text: got.text, citations: got.citations }
+      const text = m.role === "assistant" ? marksAfterPunctuation(got.text) : got.text
+      return text === m.text && got.citations === m.citations ? m : { ...m, text, citations: got.citations }
     })
     return { messages: renumbered, liveLine: buffer.length ? buffer[buffer.length - 1].text : undefined }
   }, [session.messages])
@@ -794,11 +793,15 @@ export default function App() {
    * 인터뷰 선택지 — **추천이 맨 위**로 올라온다(5차 step-6 · D3). 옛 저장본(문자열 배열)은 `normalizeChoices` 가 흡수하고,
    * 그때는 추천이 첫 칩에 붙는다(원래 첫 칩이 모델의 첫 제안이라 순서가 바뀌지 않는다).
    * ⚠ 「직접 입력」은 꼬리를 지킨다 — 추천이 아니므로 정렬이 건드리지 않는다(안정 정렬).
+   * 데모에서는 **눌리는 답이 맨 위**다. 녹화할 때 추천이 아닌 답을 고른 질문이 넷 있어, 추천을 앞세우면 맨 위의 「추천」이 막혀 있었다(2026-12-26).
    */
   const interviewChoices = useMemo(() => {
-    const list = normalizeChoices(session.pending?.exampleButtons)
-    return [...list].sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)))
-  }, [session.pending])
+    const playable = new Set(allowedChoices())
+    const list = normalizeChoices(session.pending?.exampleButtons).map((c) => (DEMO && !playable.has(c.label) ? { ...c, recommended: false } : c))
+    const rank = (c: { label: string; recommended?: boolean }) => Number(DEMO && playable.has(c.label)) + Number(Boolean(c.recommended))
+    return [...list].sort((a, b) => rank(b) - rank(a))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 녹화가 바뀌면(demoBundleId) 눌리는 답도 바뀐다
+  }, [session.pending, demoBundleId])
   /** 라벨 → 고른 이유. 이유를 낸 칩만 담는다 — 비면 칩이 종전 한 줄 모양으로 선다 */
   const suggestionReasons = useMemo(
     () => Object.fromEntries(interviewChoices.filter((c) => c.why).map((c) => [c.label, c.why!])),
@@ -816,8 +819,10 @@ export default function App() {
     // 노드 설명 뒤에는 그 노드에 맞는 칩이 선다(4차 보강 2 step-19, H16).
     if (session.phase === "ready") {
       const last = [...session.messages].reverse().find((m) => m.role === "assistant")
-      const followups = (last?.kind === "chat" || last?.kind === "node-explain") && last.suggestions?.length ? last.suggestions : DEFAULT_FOLLOWUPS
-      return withDirectInput(followups)
+      const own = ((last?.kind === "chat" || last?.kind === "node-explain") && last.suggestions) || []
+      // 데모는 답할 수 있는 질문만 세운다 — 예전에 저장한 패스에는 녹화가 낸 질문(답이 없다)이 남아 있을 수 있다.
+      const followups = DEMO ? own.filter(answerable) : own
+      return withDirectInput(followups.some((f) => f !== DOWNLOAD_LABEL) ? followups : DEFAULT_FOLLOWUPS)
     }
     if (session.phase === "interview") {
       // 서버가 붙여 보내지만, 옛 저장 세션(로컬 grill 이전)의 칩에는 없을 수 있어 여기서도 보장한다.
@@ -825,17 +830,18 @@ export default function App() {
       if (session.messages.length === 0) return withDirectInput(DEMO ? demoStarters : EXAMPLE_STARTERS)
     }
     return undefined
-  }, [session.busy, session.phase, session.pending, session.messages, session.planningAttempt, interviewChoices, demoStarters])
+  }, [session.busy, session.phase, session.pending, session.messages, session.planningAttempt, interviewChoices, demoStarters, demoBundleId])
 
   /* 데모 빌드(M18 · 사용자 지시 2026-09-20): **녹화가 밟은 갈래만 눌린다.**
      나머지 칩은 보이되 회색으로 죽인다 — 누르면 같은 응답이 나와 묻는 말과 답이 어긋나기 때문이다.
-     화면이 스스로 처리하는 칩(승인·내려받기·다시 시작)은 서버를 안 타므로 언제나 허용한다. */
+     화면이 스스로 처리하는 칩(승인·다시 시작)은 서버를 안 타므로 언제나 허용한다.
+     조사가 끝난 뒤의 칩은 위에서 이미 답할 수 있는 것만 골랐다. */
   const disabledSuggestions = useMemo(() => {
-    if (!DEMO || !suggestions?.length) return undefined
-    const selfHandled = new Set([APPROVE_LABEL, DOWNLOAD_LABEL, "조사 다시 시작", ...demoStarters])
+    if (!DEMO || !suggestions?.length || session.phase === "ready") return undefined
+    const selfHandled = new Set([APPROVE_LABEL, "조사 다시 시작", ...demoStarters])
     const allowed = new Set(allowedChoices())
     return suggestions.filter((s) => !selfHandled.has(s) && !allowed.has(s))
-  }, [suggestions, demoStarters, session.messages, demoBundleId])
+  }, [suggestions, demoStarters, session.messages, session.phase, demoBundleId])
 
   const handleSend = (text: string) => {
     setDraft("")
@@ -923,12 +929,12 @@ export default function App() {
     setPathOpen(true)
     const existing = session.exportState.roadmapMarkdown
     if (existing) {
-      setPathText(existing)
+      setPathText(tidyPath(existing))
       return
     }
     setPathText(null) // 만드는 중 — 모달이 그 사실을 말한다
     const r = await flow.buildRoadmap()
-    setPathText(r ? r.handoffMarkdown : "")
+    setPathText(r ? tidyPath(r.handoffMarkdown) : "")
   }
   const handleRoadmapDownload = () => {
     if (pathText) downloadText("PATH.md", pathText)
@@ -1045,7 +1051,7 @@ export default function App() {
           title: c.title,
           subtitle: c.subtitle,
           url: c.url,
-          guide: { summary: `${c.subtitle} · ${stageDoc.title}`, keywords: [] },
+          guide: { summary: c.subtitle === stageDoc.title ? stageDoc.title : `${c.subtitle} · ${stageDoc.title}`, keywords: [] },
           body: <SourceBody doc={c} card={session.sourceCards?.[c.id]} loading={cardLoadingId === c.id} />,
         }
 
@@ -1084,15 +1090,18 @@ export default function App() {
           {saveNotice && (
             <span data-roadmap-save-notice className="rounded-full border border-border px-3 py-1 text-sm text-destructive">{saveNotice}</span>
           )}
-          <span
-            data-quota-badge
-            title={quota.unlimited
-              ? DEMO ? "실제로 돌린 조사를 녹화한 데모입니다. 횟수 제한은 없습니다." : "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 횟수 제한은 없습니다."
-              : "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 이 브라우저에서 2번까지 해 보실 수 있어요."}
-            className={`rounded-full border border-border px-3 py-1 text-sm text-muted-foreground${quota.unlimited ? " max-md:hidden" : ""}`}
-          >
-            {quota.unlimited ? "횟수 제한 없음" : `남은 횟수 ${quota.remaining}회`}
-          </span>
+          {/* 횟수는 서비스였을 때 세던 것이다 — 녹화를 재생하는 데모에는 세울 것이 없다. */}
+          {!DEMO && (
+            <span
+              data-quota-badge
+              title={quota.unlimited
+                ? "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 횟수 제한은 없습니다."
+                : "패스 하나를 만들 때마다 몇 분 동안 웹을 조사합니다. 이 브라우저에서 2번까지 해 보실 수 있어요."}
+              className={`rounded-full border border-border px-3 py-1 text-sm text-muted-foreground${quota.unlimited ? " max-md:hidden" : ""}`}
+            >
+              {quota.unlimited ? "횟수 제한 없음" : `남은 횟수 ${quota.remaining}회`}
+            </span>
+          )}
         </>
       }
     />
@@ -1213,7 +1222,8 @@ export default function App() {
             {session.error ? `문서를 만들지 못했습니다. ${session.error}` : "아직 내보낼 내용이 없습니다. 조사를 마친 뒤에 다시 눌러 주세요."}
           </p>
         ) : (
-          <pre data-path-body className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-keep rounded-lg bg-muted px-3 py-2 text-sm leading-6">
+          // 화면 글꼴을 물려받게 한다 — 비워 두면 `pre` 의 고정폭 글꼴로 가고, 거기에 한글이 없어 글자마다 다른 글꼴로 섰다(Windows 실측).
+          <pre data-path-body className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-keep rounded-lg bg-muted px-3 py-2 text-sm leading-6 [font-family:inherit]">
             {pathText}
           </pre>
         )}
@@ -1345,7 +1355,9 @@ export default function App() {
                 ? quota.unlimited ? "같은 요약으로 다시 조사합니다." : "같은 요약으로 다시 조사합니다. 이용 횟수는 추가로 차감하지 않습니다."
                 : quota.unlimited ? DEMO ? "이대로 조사를 시작할까요? 녹화한 조사를 빠르게 보여 드립니다." : "이대로 조사를 시작할까요? 몇 분 동안 웹을 살펴봅니다." : `이대로 조사를 시작할까요? 남은 ${quota.remaining}회 중 1회를 씁니다.`
               : session.phase === "interview" && session.turnCount > 0
-                ? `몇 가지만 여쭤볼게요 · ${Math.min(session.turnCount + 1, 5)}/5`
+                ? DEMO
+                  ? `몇 가지만 여쭤볼게요${questionCount() ? ` · ${session.turnCount}/${questionCount()}` : ""}`
+                  : `몇 가지만 여쭤볼게요 · ${Math.min(session.turnCount + 1, 5)}/5`
                 : undefined
           }
           // 빈 상태 그림 — 랜딩 team 아이콘과 같은 그림체(굵은 먹선 + 라벤더 면, 투명 배경)다.
@@ -1365,7 +1377,7 @@ export default function App() {
           // fan(세로) — 뿌리 왼쪽, 단계가 아래로 쌓이고 항목이 오른쪽으로 갈라진다(4차 step-4, 사용자 확정 H4 「세로 버전」).
           // roadmap 은 전부 펼치면 잎 45개가 한 줄에 누워 fit 배율이 0.25 까지 떨어졌다(4차 step-0 기준선). 토글은 두지 않는다.
           layout="fan"
-          legend={<MindmapLegend />}
+          legend={<MindmapLegend pending={session.stages.some((s) => s.status === "pending" || s.status === "running")} />}
           mapTitle={root ? title : undefined}
           onMapTitleChange={setMapTitle}
           expandedIds={session.expandedIds}

@@ -7,10 +7,14 @@
  * 매칭 축 — 순번으로 매칭할 수 있는 것은 셋뿐이다:
  *   순서   `grill`(turnCount 우선) · `pathfind` · `handoff`
  *   키     `stage`(stageIndex) · `channel-plan`·`outline`(stage.no) · `explain`(node.id)
- *          · `source-card`(finding.url ?? name)
+ *          · `source-card`(finding.url ?? name) · `chat`(마지막 질문)
  * 단계 조사는 동시 3 상한 풀로 돌아 **전역 호출 순번이 실행마다 달라진다** — 순번으로 맞추면
  * 5단계 결과가 2단계 칸에 들어가도 화면은 「완주」로 보인다(2026-09-20 검증자 지적, 코드 확인).
+ *
+ * 녹화에 없는 마디 설명과 끝난 뒤의 질문은 `demo-answers.ts` 가 녹화한 조사 결과에서 짜 준다(2026-12-26).
  */
+import type { Finding, OutlineTopic, Stage } from "@/state/types"
+import { canCompose, composeChat, composeExplain, DEFAULT_FOLLOWUPS, fitCard, GET_PATH, stageFollowups, type ComposedAnswer } from "@/lib/demo-answers"
 
 export type DemoScenario = {
   id: string
@@ -81,6 +85,16 @@ export function allowedChoices(): string[] {
   return bundle?.allowed ?? []
 }
 
+/** 인터뷰 질문 수 — 녹화의 마지막 `grill` 응답은 질문이 아니라 정리라서 하나를 뺀다. */
+export function questionCount(): number {
+  return Math.max(0, (bundle?.calls.grill?.length ?? 0) - 1)
+}
+
+/** 조사가 끝난 뒤 이 질문에 답할 수 있나 — 녹화가 있거나, 조사 결과로 짜 낼 수 있거나. */
+export function answerable(question: string): boolean {
+  return question === GET_PATH || canCompose(question) || (!!bundle?.calls.chat?.length && allowedChoices().includes(question))
+}
+
 export function resetScenario(): void {
   bundle = null
   for (const k of Object.keys(cursor)) delete cursor[k]
@@ -101,16 +115,56 @@ function keyOf(endpoint: string, body: unknown): string | null {
     case "channel-plan":
     case "outline":
       return req.stage?.no != null ? String(req.stage.no) : null
-    case "explain":
-      return req.node?.id ?? req.node?.label ?? null
-    case "source-card":
-      return req.finding?.url || req.finding?.name || null
     default:
       return null
   }
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const pace = (ms: number) => wait(Math.min(MAX_MS, Math.max(MIN_MS, Math.round((ms || 800) * SPEED))))
+/** 짜 낸 답이 뜨기까지 — 묻고 답하는 사이로 읽힐 만큼만 쉰다. */
+const COMPOSE_MS = 700
+
+type ExplainBody = { node: { id: string; label: string }; stage: Stage | null }
+type ChatBody = { stages?: Stage[]; history?: { role: string; text: string }[] }
+
+/** 마디 설명 — 녹화가 있으면 그것, 없거나 흐리게 끝난 녹화면 조사 결과에서 짠다. 이어 물을 칩은 답할 수 있는 것만 세운다. */
+async function playExplain(b: Bundle, { node, stage }: ExplainBody) {
+  const rec = b.calls.explain?.find((c) => c.key === node.id)
+  const said = rec?.response as { explanation: string; followups?: string[]; degraded?: boolean } | undefined
+  if (rec && said && !said.degraded) {
+    await pace(rec.ms)
+    const own = (said.followups ?? []).filter(answerable)
+    return { ...said, followups: [...own, ...(stage ? stageFollowups(stage.no) : []), GET_PATH] }
+  }
+  await wait(COMPOSE_MS)
+  if (!stage) throw new Error("단계를 찾지 못했습니다. 마인드맵에서 다른 마디를 눌러 주세요.")
+  const outline = (b.calls.outline?.find((c) => c.key === String(stage.no))?.response as { topics?: OutlineTopic[] } | undefined)?.topics ?? []
+  const a = composeExplain(node, stage, outline, (f) => cardFor(b, f, stage))
+  return { explanation: a.text, citationTitles: a.citationTitles, citationIds: a.citationIds, followups: a.followups, degraded: false }
+}
+
+/** 끝난 뒤의 질문 — 녹화 때 실제로 물은 것이면 그 답, 아니면 조사 결과에서 짠다. */
+async function playChat(b: Bundle, { stages = [], history = [] }: ChatBody) {
+  const question = history[history.length - 1]?.text.trim() ?? ""
+  const composed = composeChat(question, stages)
+  const rec = !composed && allowedChoices().includes(question) ? b.calls.chat?.[0] : undefined
+  if (rec) {
+    await pace(rec.ms)
+    const said = rec.response as { followups?: string[] }
+    return { ...said, followups: [...(said.followups ?? []).filter(answerable), ...DEFAULT_FOLLOWUPS] }
+  }
+  await wait(COMPOSE_MS)
+  const a: ComposedAnswer = composed ?? { text: "이 질문의 답은 데모에 담겨 있지 않습니다. 아래 질문에는 답할 수 있습니다.", citationIds: [], citationTitles: [], followups: DEFAULT_FOLLOWUPS }
+  return { answer: a.text, basis: [], citationTitles: a.citationTitles, citationIds: a.citationIds, followups: a.followups, grounded: !!composed, degraded: false }
+}
+
+/** 이 자료의 카드 본문. 녹화가 없으면 빈 글이고, 그때 화면은 조사가 남긴 사실 본문을 그대로 쓴다. */
+function cardFor(b: Bundle, f: Finding, stage: Stage): string {
+  const rec = b.calls["source-card"]?.find((c) => c.key === (f.url || f.name))
+  const card = rec?.response as { markdown?: string; degraded?: boolean } | undefined
+  return card?.markdown && !card.degraded ? fitCard(card.markdown, f, stage) : ""
+}
 
 /**
  * 녹화된 응답 하나를 돌려준다. 네트워크를 타지 않는다.
@@ -120,36 +174,27 @@ export async function playback<T>(path: string, body: unknown): Promise<T> {
   if (!bundle) throw new Error("데모에서는 첫 화면의 예시 가운데 하나를 골라 주세요.")
 
   const endpoint = endpointOf(path)
+  if (endpoint === "explain") return (await playExplain(bundle, body as ExplainBody)) as T
+  if (endpoint === "chat") return (await playChat(bundle, body as ChatBody)) as T
+  if (endpoint === "source-card") {
+    /* 자료 카드는 **아무거나 돌려주면 안 된다** — 녹화가 없는데 다른 응답을 주면 A 문서 자리에 B 문서 요약이 굳는다
+       (M18 2026-09-20 리뷰 지적 B1). `degraded` 로 돌려주면 화면이 원래 사실 본문을 그대로 둔다(`lib/api.ts` 의 계약). */
+    const { finding, stage } = body as { finding: Finding; stage: Stage }
+    await wait(MIN_MS)
+    const markdown = cardFor(bundle, finding, stage)
+    return { markdown, degraded: !markdown } as T
+  }
   const calls = bundle.calls[endpoint]
   if (!calls?.length) throw new Error("이 동작은 데모에 담겨 있지 않습니다. 첫 화면의 예시로 돌아가 주세요.")
 
   const key = keyOf(endpoint, body)
   let hit = key != null ? calls.find((c) => c.key === key) : undefined
-  if (!hit && key != null && endpoint === "source-card") {
-    /* 자료 카드도 **아무거나 돌려주면 안 된다** — 키가 안 맞는데 첫 응답을 주면 A 문서 자리에
-       B 문서 요약이 굳는다(M18 2026-09-20 리뷰 지적 B1). `degraded` 로 돌려주면 화면이
-       카드 대신 원래 사실 본문을 그대로 둔다(`lib/api.ts` 의 계약). */
-    await wait(MIN_MS)
-    return { markdown: "", degraded: true } as T
-  }
-  if (!hit && key != null && endpoint === "explain") {
-    /* 노드 설명은 **아무거나 돌려주면 안 된다** — 키가 안 맞는데 첫 응답을 주면 5단계를 눌렀는데
-       1단계 설명이 나온다(2026-09-20 실측). 없으면 없다고 말한다. */
-    await wait(MIN_MS)
-    return {
-      explanation: "이 항목의 설명은 데모에 담겨 있지 않습니다. 1단계를 누르면 설명을 볼 수 있습니다.",
-      citationTitles: [],
-      citationIds: [],
-      followups: [],
-      degraded: true,
-    } as T
-  }
   if (!hit) {
     const n = cursor[endpoint] ?? 0
     hit = calls[Math.min(n, calls.length - 1)]
     cursor[endpoint] = n + 1
   }
 
-  await wait(Math.min(MAX_MS, Math.max(MIN_MS, Math.round((hit.ms || 800) * SPEED))))
+  await pace(hit.ms)
   return hit.response as T
 }

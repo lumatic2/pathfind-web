@@ -282,9 +282,10 @@ export function splitLabel(s: Stage): string {
  * 갖지 않아 툴팁과 어긋날 수 없다. `verdict` 는 지도 위 점의 `data-verdict` 와 같다.
  */
 export type LegendItem = { verdict: string; label: string; title: string; color: string; hollow?: boolean }
-export function mindmapLegend(): LegendItem[] {
+export function mindmapLegend(pending: boolean): LegendItem[] {
   const items: LegendItem[] = (["existing", "need"] as const).map((k) => ({ label: ITEM_DOT[k].title.split(" — ")[0], ...ITEM_DOT[k] }))
-  items.push({ verdict: "pending", label: "조사 중", title: "아직 조사하고 있습니다.", color: "var(--verdict-none)", hollow: true })
+  // 빈 점이 지도에 남아 있는 동안에만 설명한다 — 조사가 끝났는데 「조사 중」이 서 있으면 아직 도는 것으로 읽힌다.
+  if (pending) items.push({ verdict: "pending", label: "조사 중", title: "아직 조사하고 있습니다.", color: "var(--verdict-none)", hollow: true })
   return items
 }
 
@@ -617,6 +618,19 @@ export function reinforceNote(prev: Stage, next: Stage): string {
   return `${next.no}. ${asText(next.title)} · 더 찾아본 결과 ${parts.join("고, ")}.`
 }
 
+/**
+ * 글에 박힌 자료 번호(`[3]`)를 뗀다. 누를 수 있는 번호는 대화에만 서고, 문서에 남은 번호는 가리키는 곳이 없다
+ * (모델이 본 순서라 자료 목록의 순서와도 어긋난다). 링크 표기 `[글](주소)` 는 건드리지 않는다.
+ */
+export function stripMarks(text: string): string {
+  return text
+    // 「사례 [3] 를 보고」 → 「사례를 보고」 — 번호만 떼면 토씨가 떨어져 선다
+    .replace(/[ \t]*(?:\[\d{1,2}\][ \t]*)+(?=(?:을|를|와|과|에|에서) )/g, "")
+    .replace(/[ \t]*\[\d{1,2}\](?!\()/g, "")
+    .replace(/ ([.,])/g, "$1")
+}
+const plain = (v: unknown): string => stripMarks(asText(v))
+
 export function findingToSourceDoc(s: Stage, f: Finding, i: number): SourceDoc {
   // 사실 먼저(4차 보강 step-12 — 카드 양식의 뼈대). 나머지 절(무엇인가·어떻게 쓰나·피한다·제약)은 처음 열 때
   // `/api/source-card` 가 채워 `session.sourceCards` 에 굳는다. 이 본문은 그 전과 폴백에 보인다.
@@ -628,7 +642,7 @@ export function findingToSourceDoc(s: Stage, f: Finding, i: number): SourceDoc {
   if (f.evidence) lines.push(`- ${asText(f.evidence)}`)
   if (f.query) lines.push(`- 찾은 검색어 — ${asText(f.query)}`)
   if (!f.evidence && !f.query) lines.push("- 확인 불가")
-  if (f.note) lines.push("", "## 제약·주의", `- ${asText(f.note)}`)
+  if (f.note) lines.push("", "## 제약·주의", `- ${plain(f.note)}`)
   return {
     id: `stage-${s.no}-finding-${i}`,
     kind: "finding",
@@ -668,7 +682,7 @@ export function stageToSourceDoc(slot: StageSlot): SourceDoc {
   lines.push(`# ${s.no}. ${asText(s.title)}`, "")
   if (s.desc) lines.push(asText(s.desc), "")
   lines.push(`**판정** — ${verdictLabel(normalizeVerdict(s.verdict))}`)
-  if (s.verdictReason) lines.push("", asText(s.verdictReason))
+  if (s.verdictReason) lines.push("", plain(s.verdictReason))
   // 조사 범위(4차 보강 2 step-20) — 로컬 조사가 채운 단계만. 어떤 물음으로 어느 채널을 몇 번 불렀나.
   if (s.scope) {
     const channels = (s.scope.channels ?? []).map((c) => CHANNEL_LABEL[asText(c)] ?? asText(c))
@@ -684,7 +698,7 @@ export function stageToSourceDoc(slot: StageSlot): SourceDoc {
   }
   if (s.todos?.length) {
     lines.push("", "## 이미 있는 것 / 직접 해야 하는 것", "")
-    for (const t of s.todos) lines.push(`- [${asText(t.owner)}] ${asText(t.task)}${t.note ? ` — ${asText(t.note)}` : ""}`)
+    for (const t of s.todos) lines.push(`- [${asText(t.owner)}] ${asText(t.task)}${t.note ? ` — ${plain(t.note)}` : ""}`)
   }
   return {
     id: `stage-${s.no}`,
@@ -718,7 +732,7 @@ export function itemToSourceDoc(s: Stage, kind: "task" | "todo", t: Task | Todo,
     const td = t as Todo
     const owner = asText(td.owner)
     lines.push(`**종류** — 역할 나눔 · **방법** — ${owner || "확인 불가"} · ${stageLine}`, "", "## 무엇을", `- ${task}`)
-    if (td.note) lines.push("", "## 메모", `- ${asText(td.note)}`)
+    if (td.note) lines.push("", "## 메모", `- ${plain(td.note)}`)
   }
   const related = (s.findings ?? []).slice(0, 3).map((f) => asText(f.name)).filter(Boolean)
   if (related.length) lines.push("", "## 관련", `- 같은 단계 자료 — ${related.join(" · ")}`)
@@ -1026,6 +1040,14 @@ export function globalCitationNumbers(
     }
     return map
   })
+}
+
+/**
+ * 「…합니다 [3].」을 「…합니다. [3]」으로 — 번호 배지를 문장 부호 뒤에 세운다.
+ * 배지는 글자가 아니라 상자라서 그 앞뒤가 언제나 줄이 갈리는 자리다. 부호가 뒤에 있으면 마침표 하나만 다음 줄로 떨어졌다(폰 390 실측).
+ */
+export function marksAfterPunctuation(text: string): string {
+  return text.replace(/[ \t]*((?:\[\d{1,3}\][ \t]*)+)([.,!?])(?!\d)/g, (_whole, marks: string, stop: string) => `${stop} ${marks.trim()}`)
 }
 
 /**
