@@ -151,6 +151,9 @@ const FIT_PADDING = 32
 export const MOTION_MS = 700
 /** 가독 배율 — 토글 시 카메라가 이 아래로 내려가지 않는다. */
 const READABLE_ZOOM = 1
+/** 라벨 글자(`text-sm`)와, 첫 화면에서 이보다 작아지면 전체 맞춤을 그만두는 크기 — px */
+const LABEL_PX = 14
+const MIN_LABEL_PX = 11
 const MOTION_EASE = "cubic-bezier(0.2, 0, 0, 1)"
 const zoomOf = (level: number) => Math.pow(2, level / 2)
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -489,6 +492,7 @@ export function MindmapSpineTree({
   const [cameraMoving, setCameraMoving] = useState(false)
   const [focusedId, setFocusedId] = useState<string>(fanRoot.id)
   const viewportRef = useRef<HTMLDivElement>(null)
+  const controlsRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{ id: number; sx: number; sy: number; px: number; py: number } | null>(null)
   const rafRef = useRef<number | null>(null)
@@ -554,16 +558,30 @@ export function MindmapSpineTree({
     commitExpanded(allOpen ? new Set([fanRoot.id]) : new Set(allIds))
   }
 
-  // 카메라 — 주목 대상(누른 노드 + 드러난 자식, 또는 트리 전체)의 중심을 뷰포트 중앙에. 배율은 READABLE_ZOOM 아래로
-  // 내려가지 않고 그 위면 유지한다. 노드 이동과 같은 프레임에 시작해 같은 시간에 끝난다(동시).
-  const centerOn = useCallback(
-    (box: { x: number; y: number; w: number; h: number }, z: number, moving: boolean) => {
+  // 카메라 — 주목 대상(누른 노드 + 드러난 자식, 또는 단계 줄)을 뷰포트에 담는다. `most` 배율에서 시작해, 안 들어가면
+  // 라벨이 MIN_LABEL_PX 로 보이는 데까지만 줄인다. 그래도 넘치면 `keep` 쪽 끝을 맞춘다(펼칠 때는 새로 나온 오른쪽).
+  // 우하단 조작 스택에 걸리면 스택 위쪽에, 거기 높이가 모자라면 스택 왼쪽에 담는다. 노드 이동과 같은 프레임에 시작해 같은 시간에 끝난다(동시).
+  const frame = useCallback(
+    (box: { x: number; y: number; w: number; h: number }, most: number, moving: boolean, keep: "left" | "right", least = MIN_LABEL_PX / LABEL_PX) => {
       const vp = viewportRef.current
       if (!vp) return
       const { width: vw, height: vh } = vp.getBoundingClientRect()
+      const zoomFor = (w: number, h: number) => clamp(Math.min((w - FIT_PADDING) / box.w, (h - FIT_PADDING) / box.h), least, most)
+      const stack = controlsRef.current
+      let w = vw
+      let h = vh
+      let z = zoomFor(w, h)
+      if (stack && h / 2 + (box.h * z) / 2 > stack.offsetTop && w / 2 + (box.w * z) / 2 > stack.offsetLeft) {
+        if (box.h * least <= stack.offsetTop - FIT_PADDING) h = stack.offsetTop
+        else w = stack.offsetLeft
+        z = zoomFor(w, h)
+      }
+      const edge = FIT_PADDING / 2
+      const spills = box.w * z > w - edge
+      const x = !spills ? w / 2 - (box.x + box.w / 2) * z : keep === "left" ? edge - box.x * z : w - edge - (box.x + box.w) * z
       setCameraMoving(moving && animate)
       setZoom(z)
-      setPan({ x: vw / 2 - (box.x + box.w / 2) * z, y: vh / 2 - (box.y + box.h / 2) * z })
+      setPan({ x, y: h / 2 - (box.y + box.h / 2) * z })
     },
     [animate],
   )
@@ -572,44 +590,41 @@ export function MindmapSpineTree({
     if (!measured) return
     const vp = viewportRef.current
     if (!vp) return
-    const whole = { x: 0, y: 0, w: lay.width + AFF_SPAN, h: lay.height + AFF_SPAN }
-    if (!fittedOnce.current) {
-      // 첫 표시 — 전체 맞춤(≤1×), 전이 없음.
-      fittedOnce.current = true
+    const stages = lay.nodes.filter((n) => n.parentId === fanRoot.id)
+    const boxOf = (nodes: PlacedNode[]) => {
+      const x = Math.min(...nodes.map((n) => n.x))
+      const y = Math.min(...nodes.map((n) => n.y))
+      return { x, y, w: Math.max(...nodes.map((n) => n.x + n.w + (n.hasChildren ? AFF_SPAN : 0))) - x, h: Math.max(...nodes.map((n) => n.y)) + NODE_H - y }
+    }
+    /** 처음 모습 — 전체 맞춤(≤1×). 그러면 글자가 6px 까지 작아지는 자리(휴대폰, 세 칸 가운데 오른쪽 칸)에서는 단계 줄만 읽히게 담는다. */
+    const overview = (moving: boolean) => {
       const { width: vw, height: vh } = vp.getBoundingClientRect()
-      const z = clamp(Math.min((vw - 2 * FIT_PADDING) / whole.w, (vh - 2 * FIT_PADDING) / whole.h), ZOOM_MIN, READABLE_ZOOM)
-      // 휴대폰 폭에서는 전체를 맞추면 글자가 6px 까지 작아진다 — 단계 줄(뿌리의 자식)만 폭에 맞춰 읽히게 시작한다.
-      const stages = window.matchMedia("(max-width: 767px)").matches ? lay.nodes.filter((n) => n.parentId === fanRoot.id) : []
-      if (stages.length) {
-        const x = Math.min(...stages.map((n) => n.x))
-        const y = Math.min(...stages.map((n) => n.y))
-        const w = Math.max(...stages.map((n) => n.x + n.w)) + AFF_SPAN - x
-        const h = Math.max(...stages.map((n) => n.y)) + NODE_H - y
-        centerOn({ x, y, w, h }, clamp((vw - FIT_PADDING) / w, z, READABLE_ZOOM), false)
-        return
-      }
-      centerOn(whole, z, false)
+      const whole = { x: 0, y: 0, w: lay.width + AFF_SPAN, h: lay.height + AFF_SPAN }
+      const z = Math.min((vw - 2 * FIT_PADDING) / whole.w, (vh - 2 * FIT_PADDING) / whole.h)
+      if (stages.length && z * LABEL_PX < MIN_LABEL_PX) frame(boxOf(stages), READABLE_ZOOM, moving, "left")
+      else frame(whole, READABLE_ZOOM, moving, "left", ZOOM_MIN)
+    }
+    if (!fittedOnce.current) {
+      fittedOnce.current = true
+      overview(false)
       return
     }
     const focus = focusRef.current
     if (!focus) return
     focusRef.current = null
-    const z = clamp(Math.max(zoom, READABLE_ZOOM), ZOOM_MIN, ZOOM_MAX)
-    if (focus === "all") {
-      centerOn(whole, z, true)
+    // 다 접어 단계 줄만 남았으면 처음 모습으로 돌아간다.
+    if (lay.nodes.length <= stages.length + 1) {
+      overview(true)
       return
     }
-    const p = placedById.get(focus)
+    // 전부 펼치면 첫 단계부터 읽게 한다 — 트리 한가운데로 가면 어느 단계를 보는지 알 수 없다.
+    const p = focus === "all" ? stages[0] : placedById.get(focus)
     if (!p) return
     // 주목 상자 = 노드 + (펼쳤으면) 직계 자식 줄
-    const kids = p.expanded ? lay.nodes.filter((n) => n.parentId === focus) : []
-    const xs = [p.x, p.x + p.w, ...kids.flatMap((k) => [k.x, k.x + k.w])]
-    const ys = [p.y, p.y + NODE_H, ...kids.flatMap((k) => [k.y, k.y + NODE_H])]
-    const x0 = Math.min(...xs)
-    const y0 = Math.min(...ys)
-    centerOn({ x: x0, y: y0, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0 }, z, true)
+    const kids = p.expanded ? lay.nodes.filter((n) => n.parentId === p.node.id) : []
+    frame(boxOf([p, ...kids]), Math.max(zoom, READABLE_ZOOM), true, "right")
     // eslint-disable-next-line react-hooks/exhaustive-deps -- zoom 은 읽기만 한다(줌 변경이 카메라를 다시 움직이면 안 된다)
-  }, [lay, measured, centerOn, placedById])
+  }, [lay, measured, frame, placedById])
 
   // 줌 — 커서(또는 뷰포트 중심) 고정점. 버튼은 정수 레벨로 스냅한다(level 2 = 정확히 2×).
   const zoomTo = useCallback((next: number, cx?: number, cy?: number) => {
@@ -930,7 +945,7 @@ export function MindmapSpineTree({
           {legendSlot}
         </div>
       )}
-      <div className="absolute bottom-4 right-4 flex flex-col items-center" data-mindmap-controls style={{ gap: CONTROL_GAP }}>
+      <div ref={controlsRef} className="absolute bottom-4 right-4 flex flex-col items-center" data-mindmap-controls style={{ gap: CONTROL_GAP }}>
         <ControlButton label={allOpen ? "전부 접기" : "전부 펼치기"} onClick={toggleAll}>
           {allOpen ? <ChevronsDownUp size={20} aria-hidden /> : <ChevronsUpDown size={20} aria-hidden />}
         </ControlButton>
