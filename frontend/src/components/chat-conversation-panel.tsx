@@ -701,11 +701,15 @@ export function ChatConversationPanel({ messages, status, onSend, onRetry, error
   const threadRef = useRef<HTMLDivElement>(null)
   const grounded = variant === "grounded"
 
+  const seenRef = useRef(0)
   useEffect(() => {
     const thread = threadRef.current
     if (!thread) return
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-    thread.scrollTo({ top: thread.scrollHeight, behavior: reduce ? "auto" : "smooth" })
+    // 저장된 대화를 다시 열 때는 곧바로 맨 아래에 선다 — 미끄러지면 수천 px 이 2초 가까이 흘러간다.
+    const reopened = seenRef.current === 0 && messages.length > 2
+    seenRef.current = messages.length
+    thread.scrollTo({ top: thread.scrollHeight, behavior: reduce || reopened ? "auto" : "smooth" })
   }, [messages, status])
 
   const canSend = draft.trim().length > 0 && status !== "waiting" && !composerLocked
