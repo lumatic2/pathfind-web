@@ -81,7 +81,7 @@ function MegaPanel({
         hidden={!open}
       >
         <div className="mphb__inner">
-          <a className="mphb__overview" href={href}>{label} overview</a>
+          <a className="mphb__overview" href={href}>{label} 전체 보기</a>
           <div className="mphb__grid">
             {items.map((it) => (
               <a key={it.label} className="mphb__item" href={it.href}>
@@ -101,21 +101,28 @@ export function Navbar() {
   const N = content.nav;
   const [loginPopover, setLoginPopover] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const loginRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!loginPopover) return;
     const close = (e: Event) => {
-      if (!popoverRef.current?.contains(e.target as Node)) {
-        setLoginPopover(false);
-      }
+      const at = e.target as Node;
+      // 「로그인」 자신을 누른 것은 빼 둔다. 여기서 닫으면 이어 오는 click 이 다시 열어, 한 번 더 눌러도 닫히지 않는다.
+      if (popoverRef.current?.contains(at) || loginRef.current?.contains(at)) return;
+      setLoginPopover(false);
     };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setLoginPopover(false); };
     document.addEventListener('pointerdown', close);
-    return () => document.removeEventListener('pointerdown', close);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [loginPopover]);
   return (
     <header className="nav">
       <div className="container nav__inner">
-        <a className="nav__logo" href="/" aria-label={`${content.brand.name} home`}><Logo /></a>
+        <a className="nav__logo" href="/" aria-label={`${content.brand.name} 홈`}><Logo /></a>
         <nav className="nav__menu" aria-label="주 메뉴">
           {N.menus.map((m) => (
             <MegaPanel key={m.label} label={m.label} href={m.href} size={m.size} items={m.items} />
@@ -129,18 +136,17 @@ export function Navbar() {
         <div className="nav__end">
           {N.end.map((l) =>
             l.label === '로그인' ? (
-              <a
+              /* 갈 곳이 없는 이름이라 링크가 아니라 단추다. 링크(`#cta`)로 두면 스크립트가 붙기 전에 누른 사람이 화면 아래로 내려간다. */
+              <button
                 key={l.label}
-                className={`nav__link${l.marked ? ' -marked' : ''}`}
-                href={l.href}
-                onClick={(e) => {
-                  e.preventDefault();
-                  setLoginPopover(open => !open);
-                }}
+                ref={loginRef}
+                type="button"
+                className="nav__link"
+                onClick={() => setLoginPopover(open => !open)}
                 aria-expanded={loginPopover}
               >
                 {l.label}
-              </a>
+              </button>
             ) : (
               <a key={l.label} className={`nav__link${l.marked ? ' -marked' : ''}`} href={l.href}>{l.label}</a>
             )

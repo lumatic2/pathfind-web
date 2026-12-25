@@ -53,7 +53,7 @@ function FooterCol({ col }: { col: Col }) {
           onClick={() => setOpen(v => !v)}
         >
           <span className="sr-only">
-            {col.title} submenu, {open ? 'collapse' : 'expand'}
+            {col.title} 목록 {open ? '접기' : '펼치기'}
           </span>
         </button>
       </div>
