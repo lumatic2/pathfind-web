@@ -21,7 +21,7 @@ import '../map.css';
  *
  * 부품은 라벨 폭을 마운트 직후 한 번만 잰다 — 웹폰트보다 먼저 재면 대체 글꼴 폭이 굳는다. 그래서 라벨 글자 전부로
  * `document.fonts.load` 를 청해 받은 뒤 마운트한다(`fonts.status` 는 로딩 전에도 'loaded' 고, 글자 없이 청하면 공백
- * 서브셋만 온다 — 구글 폰트 KR 은 unicode-range 로 잘게 나뉜다). ⚠ 배율이 0.91↔0.84 로 달랐던 실측은 이게 아니라
+ * 서브셋만 온다 — 한글 웹폰트는 unicode-range 로 잘게 나뉜다). ⚠ 배율이 0.91↔0.84 로 달랐던 실측은 이게 아니라
  * 브라우저 뷰포트 폭(1280 vs 1000)이 원인이었다 — 배율은 상자 폭이 정한다.
  *
  * 노드 id 는 `d<깊이>-…` 로 시작한다 — 선 키가 `from→to` 라 CSS 가 `→d2-` 로 깊이를 고른다.
@@ -82,8 +82,8 @@ export function StartMap() {
     if (fontsReady) return;
     let alive = true;
     // `fonts.status` 는 로딩을 시작하기 전에도 'loaded' 라 못 믿는다 — 라벨 글꼴을 직접 청해 기다린다.
-    // ⚠ 글자를 안 주면 공백만 덮는 서브셋만 받는다(구글 폰트 KR 은 unicode-range 로 잘게 나뉜다) — 라벨 글자 전부를 준다.
-    Promise.all([document.fonts.load('500 14px "Noto Sans KR"', labelsOf(tree)), document.fonts.ready]).finally(() => alive && setFontsReady(true));
+    // ⚠ 글자를 안 주면 공백만 덮는 서브셋만 받는다(한글 웹폰트는 unicode-range 로 잘게 나뉜다) — 라벨 글자 전부를 준다.
+    Promise.all([document.fonts.load('500 14px "Pretendard Variable"', labelsOf(tree)), document.fonts.ready]).finally(() => alive && setFontsReady(true));
     return () => {
       alive = false;
     };

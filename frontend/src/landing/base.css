@@ -22,7 +22,7 @@ body {
   margin: 0;
   background: var(--background);
   color: var(--foreground);
-  font-family: 'Pretendard', 'Noto Sans KR', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: 'Pretendard Variable', 'Pretendard', 'Noto Sans KR', system-ui, -apple-system, 'Segoe UI', sans-serif;
   -webkit-font-smoothing: antialiased;
   line-height: 1.6;
   /* 한국어 줄바꿈 — 낱말 중간에서 접히지 않게(pathfind 국소 수정 2/2, 1/2 는 위 font-family) */

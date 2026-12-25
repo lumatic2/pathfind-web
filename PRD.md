@@ -175,7 +175,7 @@
 화면에 쓴 아이콘과 글꼴.
 
 - 아이콘: lucide (https://lucide.dev)
-- 글꼴: Noto Sans KR (https://fonts.google.com/noto/specimen/Noto+Sans+KR)
+- 글꼴: 앱은 Noto Sans KR (https://fonts.google.com/noto/specimen/Noto+Sans+KR), 소개 화면은 Pretendard (https://github.com/orioncactus/pretendard, SIL OFL 1.1)
 
 조사에 쓰는 바깥 공개 API 다섯. 주소는 아래와 같다.
 
