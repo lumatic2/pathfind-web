@@ -79,8 +79,8 @@ function useMediaQuery(query: string): boolean {
   return match
 }
 const usePrefersReducedMotion = () => useMediaQuery("(prefers-reduced-motion: reduce)")
-/** 세 칸이 나란히 서지 못하는 폭 — Tailwind `max-md:` 와 같은 경계 */
-export const useNarrowShell = () => useMediaQuery("(max-width: 767px)")
+/** 세 칸이 저마다 최소 폭(280)을 갖지 못하는 폭 — 휴대폰과 세로로 든 태블릿. 이때는 칸을 겹쳐 두고 탭으로 고른다. */
+export const useNarrowShell = () => useMediaQuery(`(max-width: ${MIN_COL_PX * 3 + GAP_PX * 2 + MARGIN_PX * 2 - 1}px)`)
 
 /**
  * 열 접힘 폭 전이 — flex 가 정한 폭(auto)에서 56 으로는 CSS 가 보간하지 못하므로, 접히는 순간 현재 폭을 px 로 고정한 뒤
@@ -263,7 +263,7 @@ export function NotebookWorkspaceShell({ topbar, left, center, right, leftCollap
   // 좁은 화면: 세 칸을 같은 자리에 겹쳐 두고 고른 것만 보인다. `display: none` 이면 마인드맵이 폭 0 으로 그려진다.
   const place = (col: ShellColumn) => cn(card, narrow && "absolute inset-0 [inline-size:auto]! [min-inline-size:0]!", narrow && col !== narrowTab && "invisible")
   return (
-    <div data-notebook-shell data-detail={detail ?? undefined} className={cn("flex h-full min-h-0 w-full flex-col bg-muted text-foreground dark:bg-background", className)}>
+    <div data-notebook-shell data-narrow={narrow ? "" : undefined} data-detail={detail ?? undefined} className={cn("flex h-full min-h-0 w-full flex-col bg-muted text-foreground dark:bg-background", className)}>
       <div data-shell-topbar className="flex shrink-0 items-center" style={{ height: TOPBAR_PX }}>
         {topbar}
       </div>
